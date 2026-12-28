@@ -4,7 +4,12 @@ import java.awt.EventQueue;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.io.FileInputStream;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -18,6 +23,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.Strictness;
+import com.google.gson.stream.JsonReader;
+
+import at.vintagestory.modelcreator.modstudio.ModStudioContext;
+import at.vintagestory.modelcreator.modstudio.project.ModWorkspace;
 
 import at.vintagestory.modelcreator.enums.EnumEntityActivityStoppedHandling;
 import at.vintagestory.modelcreator.enums.EnumEntityAnimationEndHandling;
@@ -65,15 +75,9 @@ public class Importer
 		File path = new File(inputPath);
 		if (path.exists() && path.isFile())
 		{
-			FileReader fr;
-			BufferedReader reader;
-			try
+			try (BufferedReader reader = new BufferedReader(new InputStreamReader(new FileInputStream(path), StandardCharsets.UTF_8)))
 			{
-				fr = new FileReader(path);
-				reader = new BufferedReader(fr);
 				readComponents(reader, path.getParentFile(), projectType);
-				reader.close();
-				fr.close();
 				
 				if (Warnings.length() > 0) {
 					EventQueue.invokeLater(new Runnable() {
@@ -113,8 +117,9 @@ public class Importer
 
 	private void readComponents(BufferedReader reader, File dir, String projectType) throws IOException
 	{
-		JsonParser parser = new JsonParser();
-		JsonElement read = parser.parse(reader);
+		JsonReader jr = new JsonReader(reader);
+		jr.setStrictness(Strictness.LENIENT);
+		JsonElement read = JsonParser.parseReader(jr);
 
 		if (read.isJsonObject())
 		{
@@ -265,28 +270,98 @@ public class Importer
 
 	private void loadTexture(File dir, String textureName, String textureSubPath, String projectType)
 	{
-		File textureFile = new File(textureSubPath + ".png");
-
-		if (textureFile.exists() && textureFile.isFile())
-		{
-			PendingTexture tex = new PendingTexture(textureName, textureFile, 0);
-			tex.SetProjectType(projectType);
-			project.PendingTextures.add(tex);
+		if (textureSubPath == null || textureSubPath.isBlank()) {
 			return;
 		}
+		String clean = textureSubPath.trim().replace('\\', '/');
+		String domain = null;
+		String relSubPath = clean;
+		int colonIdx = clean.indexOf(':');
+		if (colonIdx > 0 && !(colonIdx == 1 && Character.isLetter(clean.charAt(0)))) {
+			domain = clean.substring(0, colonIdx);
+			relSubPath = clean.substring(colonIdx + 1);
+		}
 
-		
+		// 1. Resolve via active ModWorkspace (supports mod textures + game install path)
+		ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+		if (ws != null) {
+			Path resolved = ws.resolveAsset(clean, "textures", ".png");
+			if (resolved != null && Files.isRegularFile(resolved)) {
+				PendingTexture tex = new PendingTexture(textureName, resolved.toFile(), 0);
+				tex.SetProjectType(projectType);
+				project.PendingTextures.add(tex);
+				return;
+			}
+		}
+
+		// 2. Direct path (only if no VS domain prefix like "game:block/...")
+		if (domain == null) {
+			File textureFile = new File(relSubPath + ".png");
+			if (textureFile.exists() && textureFile.isFile())
+			{
+				PendingTexture tex = new PendingTexture(textureName, textureFile, 0);
+				tex.SetProjectType(projectType);
+				project.PendingTextures.add(tex);
+				return;
+			}
+		}
+
+		// 3. Relative to shape's assets/<domain>/textures directory
+		if (dir != null) {
+			File cur = dir;
+			for (int i = 0; i < 6 && cur != null; i++) {
+				if ("shapes".equalsIgnoreCase(cur.getName()) && cur.getParentFile() != null) {
+					File domainRoot = cur.getParentFile();
+					File candidate = new File(new File(domainRoot, "textures"), relSubPath + ".png");
+					if (candidate.exists() && candidate.isFile()) {
+						PendingTexture tex = new PendingTexture(textureName, candidate, 0);
+						tex.SetProjectType(projectType);
+						project.PendingTextures.add(tex);
+						return;
+					}
+					if (domain != null && domainRoot.getParentFile() != null) {
+						File otherDomain = new File(new File(new File(domainRoot.getParentFile(), domain), "textures"), relSubPath + ".png");
+						if (otherDomain.exists() && otherDomain.isFile()) {
+							PendingTexture tex = new PendingTexture(textureName, otherDomain, 0);
+							tex.SetProjectType(projectType);
+							project.PendingTextures.add(tex);
+							return;
+						}
+					}
+					break;
+				}
+				cur = cur.getParentFile();
+			}
+		}
+
+		// 4. Configured texturePath preference
 		String textureBasePath = ModelCreator.prefs.get("texturePath", ".");
-		File f = new File(textureBasePath + File.separator + textureSubPath + ".png");
-		
-		if (f.exists())
+		File f = new File(textureBasePath + File.separator + relSubPath + ".png");
+		if (f.exists() && f.isFile())
 		{
 			PendingTexture tex = new PendingTexture(textureName, f, 0);
 			tex.SetProjectType(projectType);
 			project.PendingTextures.add(tex);
 			return;
 		}
-		
+
+		// 5. Optional Vintage Story game install path
+		String gameDir = ModelCreator.prefs.get("vsGamePath", null);
+		if (gameDir != null && !gameDir.isBlank()) {
+			String[] domains = (domain == null || "game".equals(domain))
+					? new String[]{"survival", "game", "creative"}
+					: new String[]{domain, "survival", "game"};
+			for (String d : domains) {
+				File gf = new File(gameDir + File.separator + "assets" + File.separator + d + File.separator + "textures" + File.separator + relSubPath + ".png");
+				if (gf.exists() && gf.isFile()) {
+					PendingTexture tex = new PendingTexture(textureName, gf, 0);
+					tex.SetProjectType(projectType);
+					project.PendingTextures.add(tex);
+					return;
+				}
+			}
+		}
+
 		project.MissingTexturesByCode.put(textureName, textureSubPath);
 	}
 	

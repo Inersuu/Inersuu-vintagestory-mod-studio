@@ -67,6 +67,8 @@ import at.vintagestory.modelcreator.model.AttachmentPoint;
 import at.vintagestory.modelcreator.model.Element;
 import at.vintagestory.modelcreator.model.PendingTexture;
 import at.vintagestory.modelcreator.model.TextureEntry;
+import at.vintagestory.modelcreator.modstudio.I18n;
+import at.vintagestory.modelcreator.modstudio.ModStudioContext;
 import at.vintagestory.modelcreator.util.screenshot.AnimationCapture;
 import at.vintagestory.modelcreator.util.screenshot.PendingScreenshot;
 import at.vintagestory.modelcreator.util.screenshot.ScreenshotCapture;
@@ -75,7 +77,7 @@ import java.util.prefs.Preferences;
 
 public class ModelCreator extends JFrame implements ITextureCallback
 {
-	public static String windowTitle = "Vintage Story Model Creator"; 
+	public static String windowTitle = "Vintage Story Model & Mod Studio (Java 23)"; 
 	private static final long serialVersionUID = 1L;
 	
 	public static ModelCreator Instance;
@@ -181,6 +183,8 @@ public class ModelCreator extends JFrame implements ITextureCallback
 		autoreloadTexture = prefs.getBoolean("autoreloadTexture", true);
 		repositionWhenReparented = prefs.getBoolean("repositionWhenReparented", true);
 		elementTreeHeight = prefs.getInt("elementTreeHeight", 240);
+		I18n.initFromPrefs();
+		ModStudioContext.restoreLastWorkspaceIfPresent();
 		
 		Instance = this;
 		
@@ -1325,24 +1329,32 @@ public class ModelCreator extends JFrame implements ITextureCallback
 	public static void LoadColorConfig(String path) {
 
 		ElementTreeCellRenderer.colorConfig.clear();
-		JsonParser jp = new JsonParser();
 		try {
 			File f = new File(path);
-			if (!f.exists()) {
-				System.out.println("Color Config not found");
+			if (!f.exists() || !f.isFile()) {
+				System.out.println("Color Config not found: " + path);
 				return;
 			}
-			FileReader fr = new FileReader(path);
-			JsonElement je = jp.parse(fr);
-			for (Map.Entry<String, JsonElement> entry : je.getAsJsonObject().entrySet()) {
-				Color col = Color.decode(entry.getValue().getAsString());
-				ElementTreeCellRenderer.colorConfig.put(entry.getKey().toLowerCase(), col);
+			try (java.io.Reader fr = new java.io.InputStreamReader(new java.io.FileInputStream(f), java.nio.charset.StandardCharsets.UTF_8)) {
+				com.google.gson.stream.JsonReader jr = new com.google.gson.stream.JsonReader(fr);
+				jr.setStrictness(com.google.gson.Strictness.LENIENT);
+				JsonElement je = JsonParser.parseReader(jr);
+				if (je != null && je.isJsonObject()) {
+					for (Map.Entry<String, JsonElement> entry : je.getAsJsonObject().entrySet()) {
+						if (!entry.getValue().isJsonPrimitive()) continue;
+						try {
+							Color col = Color.decode(entry.getValue().getAsString().trim());
+							ElementTreeCellRenderer.colorConfig.put(entry.getKey().toLowerCase(), col);
+						} catch (NumberFormatException ignored) {
+						}
+					}
+				}
 			}
-			if(currentProject.tree != null) {
+			if (currentProject != null && currentProject.tree != null) {
 				currentProject.tree.updateUI();
 			}
-		} catch (FileNotFoundException ex) {
-			System.out.println(ex.getMessage());
+		} catch (Exception ex) {
+			System.err.println("Failed to load color config '" + path + "': " + ex.getMessage());
 		}
 	}
 

@@ -18,6 +18,9 @@ import at.vintagestory.modelcreator.gui.left.LeftSidebar;
 import at.vintagestory.modelcreator.interfaces.IDrawable;
 import at.vintagestory.modelcreator.interfaces.IElementManager;
 import at.vintagestory.modelcreator.model.Element;
+import at.vintagestory.modelcreator.modstudio.ModStudioContext;
+import at.vintagestory.modelcreator.modstudio.items.TransformSpec;
+import at.vintagestory.modelcreator.modstudio.preview.TransformPreviewState;
 import org.lwjgl.util.glu.Sphere;
 
 public class ModelRenderer
@@ -81,9 +84,9 @@ public class ModelRenderer
 		camera.useView();
 
 		if (ModelCreator.darkMode){
-			glClearColor(0.22F, 0.22F, 0.22F, 1.0F);
+			glClearColor(0.16F, 0.145F, 0.13F, 1.0F);
 		} else {
-			glClearColor(0.92F, 0.92F, 0.93F, 1.0F);
+			glClearColor(0.92F, 0.90F, 0.87F, 1.0F);
 		}
 	}
 
@@ -162,8 +165,28 @@ public class ModelRenderer
 		
 		glTranslatef(-8, 0, -8);
 
+		TransformPreviewState preview = ModStudioContext.getTransformPreview();
+		boolean previewActive = preview.isEnabled();
+		if (previewActive) {
+			drawTransformPreviewGuides(preview.getActiveSlot());
+			GL11.glPushMatrix();
+			TransformSpec spec = preview.getActiveSpec();
+			if (spec != null) {
+				GL11.glTranslated(spec.translationX * 16.0, spec.translationY * 16.0, spec.translationZ * 16.0);
+				GL11.glTranslated(spec.originX * 16.0, spec.originY * 16.0, spec.originZ * 16.0);
+				GL11.glRotated(spec.rotationX, 1, 0, 0);
+				GL11.glRotated(spec.rotationY, 0, 1, 0);
+				GL11.glRotated(spec.rotationZ, 0, 0, 1);
+				GL11.glScaled(spec.scale, spec.scale, spec.scale);
+				GL11.glTranslated(-spec.originX * 16.0, -spec.originY * 16.0, -spec.originZ * 16.0);
+			}
+		}
+
 		rootelems = getRootElementsForRender(ModelCreator.currentProject);
-		if (rootelems == null) return;
+		if (rootelems == null) {
+			if (previewActive) GL11.glPopMatrix();
+			return;
+		}
 		Element selectedElem = manager.getCurrentElement();
 
 		isMountRender=false;
@@ -182,6 +205,10 @@ public class ModelRenderer
 			{
 				rootelems.get(i).draw(selectedElem, false, version);
 			}
+		}
+		
+		if (previewActive) {
+			GL11.glPopMatrix();
 		}
 		
 		
@@ -517,6 +544,37 @@ public class ModelRenderer
 	}
 
 	
+	private void drawTransformPreviewGuides(String slotKey) {
+		GL11.glDisable(GL_TEXTURE_2D);
+		GL11.glLineWidth(2.5f);
+		GL11.glBegin(GL_LINES);
+		// Reference anchor axes at block center (8, 8, 8)
+		// X red, Y green, Z blue
+		glColor3f(0.95f, 0.3f, 0.3f);
+		glVertex3f(8, 8, 8); glVertex3f(14, 8, 8);
+		glColor3f(0.3f, 0.95f, 0.3f);
+		glVertex3f(8, 8, 8); glVertex3f(8, 14, 8);
+		glColor3f(0.35f, 0.55f, 1.0f);
+		glVertex3f(8, 8, 8); glVertex3f(8, 8, 14);
+
+		if ("guiTransform".equals(slotKey)) {
+			// Golden inventory slot bounding square around the 16x16 block
+			glColor3f(1.0f, 0.82f, 0.25f);
+			glVertex3f(0, 0, 8); glVertex3f(16, 0, 8);
+			glVertex3f(16, 0, 8); glVertex3f(16, 16, 8);
+			glVertex3f(16, 16, 8); glVertex3f(0, 16, 8);
+			glVertex3f(0, 16, 8); glVertex3f(0, 0, 8);
+		} else if ("groundTransform".equals(slotKey)) {
+			// Highlighted ground contact square at Y=0
+			glColor3f(0.35f, 0.9f, 0.6f);
+			glVertex3f(0, 0.05f, 0); glVertex3f(16, 0.05f, 0);
+			glVertex3f(16, 0.05f, 0); glVertex3f(16, 0.05f, 16);
+			glVertex3f(16, 0.05f, 16); glVertex3f(0, 0.05f, 16);
+			glVertex3f(0, 0.05f, 16); glVertex3f(0, 0.05f, 0);
+		}
+		GL11.glEnd();
+	}
+
 	public static List<IDrawable> getRootElementsForRender(Project project) {
 		if (project == null) return null;
 		

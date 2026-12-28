@@ -18,10 +18,6 @@ import javax.swing.JSlider;
 import javax.swing.JTextField;
 import javax.swing.SpringLayout;
 
-import org.eclipse.swt.events.FocusAdapter;
-import org.eclipse.swt.events.FocusEvent;
-import org.eclipse.swt.events.FocusListener;
-
 import at.vintagestory.modelcreator.ModelCreator;
 import at.vintagestory.modelcreator.Start;
 import at.vintagestory.modelcreator.gui.SliderMouseHandler;
@@ -323,21 +319,21 @@ public class ElementKeyFrameRotationPanel extends JPanel implements IValueUpdate
 	Hashtable<Integer, JLabel> getLabelTable() {
 		if (ModelCreator.currentProject.AllAngles) {
 			Hashtable<Integer, JLabel> labelTable = new Hashtable<Integer, JLabel>();
-			labelTable.put(new Integer(-180), new JLabel("-180\u00b0"));
-			labelTable.put(new Integer(-90), new JLabel("-90\u00b0"));
-			labelTable.put(new Integer(0), new JLabel("0\u00b0"));
-			labelTable.put(new Integer(90), new JLabel("90\u00b0"));
-			labelTable.put(new Integer(180), new JLabel("180\u00b0"));
+			labelTable.put(-180, new JLabel("-180\u00b0"));
+			labelTable.put(-90, new JLabel("-90\u00b0"));
+			labelTable.put(0, new JLabel("0\u00b0"));
+			labelTable.put(90, new JLabel("90\u00b0"));
+			labelTable.put(180, new JLabel("180\u00b0"));
 			
 			return labelTable;
 			
 		} else {
 			Hashtable<Integer, JLabel> labelTable = new Hashtable<Integer, JLabel>();
-			labelTable.put(new Integer(-8), new JLabel("-180\u00b0"));
-			labelTable.put(new Integer(-4), new JLabel("-90\u00b0"));
-			labelTable.put(new Integer(0), new JLabel("0\u00b0"));
-			labelTable.put(new Integer(4), new JLabel("90\u00b0"));
-			labelTable.put(new Integer(8), new JLabel("180\u00b0"));
+			labelTable.put(-8, new JLabel("-180\u00b0"));
+			labelTable.put(-4, new JLabel("-90\u00b0"));
+			labelTable.put(0, new JLabel("0\u00b0"));
+			labelTable.put(4, new JLabel("90\u00b0"));
+			labelTable.put(8, new JLabel("180\u00b0"));
 			
 			return labelTable;
 			

@@ -1,0 +1,658 @@
+package at.vintagestory.modelcreator.modstudio.gui;
+
+import at.vintagestory.modelcreator.ModelCreator;
+import at.vintagestory.modelcreator.modstudio.I18n;
+import at.vintagestory.modelcreator.modstudio.ModStudioContext;
+import at.vintagestory.modelcreator.modstudio.items.ItemDocument;
+import at.vintagestory.modelcreator.modstudio.items.ModValidator;
+import at.vintagestory.modelcreator.modstudio.json.VsJson;
+import at.vintagestory.modelcreator.modstudio.project.ModExporter;
+import at.vintagestory.modelcreator.modstudio.project.ModWorkspace;
+import com.google.gson.JsonObject;
+
+import javax.swing.*;
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.DefaultTreeModel;
+import javax.swing.tree.TreePath;
+import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+/**
+ * Main Vintage Story Mod Studio window integrated live with ModelCreator.
+ * Provides a Mod Workspace browser, full custom item authoring, 3D transform preview,
+ * crafting grid recipes, RU/EN localization, validation, and ZIP/Mods export.
+ */
+public class ModStudioFrame extends JFrame {
+
+    private static ModStudioFrame instance;
+
+    private record AssetNode(String label, Path path, String kind) {
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
+
+    private ItemDocument currentItem = new ItemDocument();
+    private boolean syncingJson = false;
+    private boolean itemDirty = false;
+
+    private final JLabel workspaceBadge = new JLabel(I18n.pick("Мод не открыт", "No mod opened"));
+    private final JLabel statusBar = new JLabel(" ");
+
+    private JButton newModBtn;
+    private JButton newItemBtn;
+    private JButton validateBtn;
+    private JButton deployBtn;
+    private JPanel leftBrowserPanel;
+
+    private final DefaultMutableTreeNode treeRoot = new DefaultMutableTreeNode("Mod Workspace");
+    private final DefaultTreeModel treeModel = new DefaultTreeModel(treeRoot);
+    private final JTree workspaceTree = new JTree(treeModel);
+
+    private final JTabbedPane tabs = new JTabbedPane();
+    private final ItemGeneralTab generalTab;
+    private final ItemVisualsTab visualsTab;
+    private final ItemTransformsTab transformsTab;
+    private final ItemCombatTab combatTab;
+    private final ItemSurvivalTab survivalTab;
+    private final ItemBehaviorsTab behaviorsTab;
+    private final ItemLangTab langTab;
+    private final GridRecipeTab recipeTab;
+    private final ModInfoTab modInfoTab;
+    private final ProblemsTab problemsTab;
+    private final TutorialOverlayPanel tutorialPanel;
+
+    private final JTextArea liveJsonArea = new JTextArea();
+
+    public static void showStudio() {
+        SwingUtilities.invokeLater(() -> {
+            if (instance == null) {
+                instance = new ModStudioFrame();
+            }
+            ModStudioContext.restoreLastWorkspaceIfPresent();
+            instance.refreshWorkspaceTree();
+            instance.setVisible(true);
+            instance.toFront();
+        });
+    }
+
+    public static void openNewModWizard() {
+        showStudio();
+        SwingUtilities.invokeLater(() -> {
+            if (instance != null) instance.onNewMod();
+        });
+    }
+
+    public static void openExistingModChooser() {
+        showStudio();
+        SwingUtilities.invokeLater(() -> {
+            if (instance != null) instance.onOpenMod();
+        });
+    }
+
+    public static void exportActiveModZip(Component parent) {
+        ModStudioContext.restoreLastWorkspaceIfPresent();
+        ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+        if (ws == null) {
+            JOptionPane.showMessageDialog(parent, I18n.pick("Сначала откройте или создайте мод в Mod Studio.", "Open or create a mod in Mod Studio first."));
+            return;
+        }
+        JFileChooser fc = new JFileChooser(ws.getRootDir().getParent() != null ? ws.getRootDir().getParent().toFile() : new File("."));
+        fc.setSelectedFile(new File(ws.getModId() + "_" + ws.getModInfo().getVersion() + ".zip"));
+        if (fc.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return;
+        Path out = fc.getSelectedFile().toPath();
+        if (!out.toString().toLowerCase().endsWith(".zip")) {
+            out = Path.of(out + ".zip");
+        }
+        try {
+            new ModExporter().exportZip(ws, out);
+            JOptionPane.showMessageDialog(parent, I18n.pick("Мод упакован в ZIP:\n", "Mod exported to ZIP:\n") + out);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(parent, "Export failed: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    public static void deployActiveModToGame(Component parent) {
+        ModStudioContext.restoreLastWorkspaceIfPresent();
+        ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+        if (ws == null) {
+            JOptionPane.showMessageDialog(parent, I18n.pick("Сначала откройте или создайте мод в Mod Studio.", "Open or create a mod in Mod Studio first."));
+            return;
+        }
+        Path modsDir = ModWorkspace.defaultModsFolder();
+        int confirm = JOptionPane.showConfirmDialog(
+                parent,
+                I18n.pick("Скопировать мод в папку для теста?\n", "Deploy mod folder for testing?\n") + modsDir.resolve(ws.getModId() + "_dev"),
+                I18n.t("btn.deploy"),
+                JOptionPane.YES_NO_OPTION
+        );
+        if (confirm != JOptionPane.YES_OPTION) return;
+        try {
+            Path deployed = new ModExporter().deployToModsFolder(ws, modsDir);
+            JOptionPane.showMessageDialog(parent, I18n.pick("Готово! Мод развёрнут в:\n", "Done! Deployed to:\n") + deployed);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(parent, "Deploy failed: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private ModStudioFrame() {
+        super(I18n.t("studio.title"));
+        setSize(1180, 760);
+        setMinimumSize(new Dimension(920, 620));
+        setLocationRelativeTo(ModelCreator.Instance);
+        setDefaultCloseOperation(HIDE_ON_CLOSE);
+        setLayout(new BorderLayout(6, 6));
+
+        addWindowListener(new WindowAdapter() {
+            @Override
+            public void windowClosing(WindowEvent e) {
+                transformsTab.disablePreview();
+                tutorialPanel.stopAndClose();
+            }
+        });
+
+        Runnable onFormEdited = this::onItemFormChanged;
+
+        generalTab = new ItemGeneralTab(onFormEdited);
+        visualsTab = new ItemVisualsTab(ModStudioContext::getActiveWorkspace, onFormEdited);
+        transformsTab = new ItemTransformsTab(onFormEdited);
+        combatTab = new ItemCombatTab(onFormEdited);
+        survivalTab = new ItemSurvivalTab(onFormEdited);
+        behaviorsTab = new ItemBehaviorsTab(onFormEdited);
+        langTab = new ItemLangTab(ModStudioContext::getActiveWorkspace);
+        recipeTab = new GridRecipeTab(ModStudioContext::getActiveWorkspace, () -> currentItem, this::refreshWorkspaceTree);
+        modInfoTab = new ModInfoTab(ModStudioContext::getActiveWorkspace, this::refreshWorkspaceTree);
+        problemsTab = new ProblemsTab(this::runValidation);
+
+        add(buildToolbar(), BorderLayout.NORTH);
+        add(buildMainSplit(), BorderLayout.CENTER);
+        add(buildStatusBar(), BorderLayout.SOUTH);
+
+        tutorialPanel = new TutorialOverlayPanel(
+                buildTutorialSteps(),
+                tabIdx -> {
+                    if (tabIdx >= 0 && tabIdx < tabs.getTabCount()) {
+                        tabs.setSelectedIndex(tabIdx);
+                    }
+                },
+                this::repaint
+        );
+        setGlassPane(tutorialPanel);
+
+        loadItemIntoTabs(currentItem);
+    }
+
+    private List<TutorialStep> buildTutorialSteps() {
+        return List.of(
+                new TutorialStep(-1, () -> newModBtn,
+                        "Новый мод / Открыть мод", "New / Open Mod",
+                        "Начните отсюда: создайте чистую структуру мода (modinfo.json и папки assets) или откройте существующую папку мода.",
+                        "Start here: create a clean mod scaffold (modinfo.json + assets) or open an existing mod folder."),
+                new TutorialStep(-1, () -> leftBrowserPanel,
+                        "Файлы мода", "Mod Workspace Tree",
+                        "Здесь собраны все файлы мода. Двойной клик по предмету или рецепту откроет его здесь, а по 3D-модели — сразу загрузит её в 3D-вьюпорт.",
+                        "All mod assets live here. Double-click an item or recipe to edit it, or double-click a 3D shape to load it into the 3D viewport."),
+                new TutorialStep(-1, () -> newItemBtn,
+                        "+ Предмет (пресеты)", "+ New Item (Presets)",
+                        "Создаёт кастомный предмет по готовому шаблону: руда/слиток, инструмент, оружие, еда, посуда, одежда или пустая заготовка.",
+                        "Creates a custom item from ready-made templates: ore/ingot, tool, weapon, food, pottery, wearable, or blank."),
+                new TutorialStep(0, generalTab::getCodeComponent,
+                        "code — Код предмета", "code — Item Code",
+                        "Уникальный системный ID предмета в нижнем регистре (например, bronze_pan). По нему предмет ищут рецепты и локализация.",
+                        "Unique lowercase item ID (e.g. bronze_pan), referenced by crafting recipes and translation keys."),
+                new TutorialStep(0, generalTab::getClassComponent,
+                        "class — Класс поведения", "class — Behavior Class",
+                        "Определяет логику предмета в движке Vintage Story: обычный Item, ItemFood, ItemWearable, ItemAxe, ItemLiquidContainer или ваш C#-класс.",
+                        "Selects the Vintage Story C# item class: Item, ItemFood, ItemWearable, ItemAxe, ItemLiquidContainer, or your custom class."),
+                new TutorialStep(0, generalTab::getStackComponent,
+                        "maxstacksize — Размер стака", "maxstacksize — Max Stack",
+                        "Максимальное количество предметов, которое помещается в один слот инвентаря (для инструментов обычно 1, для ресурсов 32–64).",
+                        "Maximum number of items per inventory slot (typically 1 for tools, 32–64 for resources)."),
+                new TutorialStep(0, generalTab::getDurabilityComponent,
+                        "durability — Прочность", "durability — Durability",
+                        "Запас прочности инструмента или оружия. Значение 0 означает, что предмет не изнашивается.",
+                        "Durability pool for tools and weapons. Leave at 0 for unbreakable items."),
+                new TutorialStep(0, generalTab::getCreativeComponent,
+                        "creativeinventory — Вкладки креатива", "creativeinventory — Creative Tabs",
+                        "Отметьте вкладки творческого меню, в которых можно будет найти и выдать ваш предмет в игре.",
+                        "Choose which creative inventory tabs display your item in-game."),
+                new TutorialStep(0, generalTab::getVariantsComponent,
+                        "variantgroups — Варианты", "variantgroups — Variants",
+                        "Автоматически множит предмет по материалам или состояниям (например, metal: copper, iron → code-copper и code-iron).",
+                        "Expands one item definition into multiple variants (e.g. metal: copper, iron -> code-copper and code-iron)."),
+                new TutorialStep(1, visualsTab::getShapeComponent,
+                        "shape — 3D-модель предмета", "shape — 3D Model Link",
+                        "Укажите путь к модели без .json. Кнопками ниже можно открыть модель в 3D-окне или сохранить текущую сцену прямо в мод.",
+                        "Relative path to the 3D shape without .json. Use the buttons to open in 3D or save the active 3D scene directly into your mod."),
+                new TutorialStep(1, visualsTab::getTexturesComponent,
+                        "textures — Текстуры", "textures — Texture Map",
+                        "Связывает коды текстур модели с PNG-файлами. Кнопка «Подтянуть из 3D-модели» заполнит таблицу автоматически.",
+                        "Maps model texture codes to PNG files. Click 'Pull from 3D Model' to import them automatically."),
+                new TutorialStep(2, transformsTab::getSlotComponent,
+                        "Слот трансформа", "Transform Slot",
+                        "Выберите, где настраиваете отображение: иконка в инвентаре (guiTransform), вид от 1-го/3-го лица или на земле (groundTransform).",
+                        "Pick which display slot to edit: inventory icon (guiTransform), 1st/3rd person hand, or groundTransform."),
+                new TutorialStep(2, transformsTab::getLivePreviewComponent,
+                        "Живое 3D-превью", "Live 3D Preview",
+                        "Включите галочку — и 3D-модель в главном окне будет мгновенно вращаться и масштабироваться прямо с рамкой слота и осями!",
+                        "Toggle this on to watch your 3D model transform live in the viewport with slot frame and anchor axes!"),
+                new TutorialStep(2, transformsTab::getControlsComponent,
+                        "Translation / Rotation / Origin / Scale", "Transform Coordinates",
+                        "Точные смещения (в долях блока), углы поворота, центр вращения и масштаб модели для выбранного слота.",
+                        "Fine-tune translation (block units), rotation degrees, pivot origin, and scale for the active slot."),
+                new TutorialStep(3, combatTab::getToolComponent,
+                        "tool и tooltier", "tool & tooltier",
+                        "Назначает роль инструмента (кирка, мотыга, нож, копьё...) и его тир добычи (0 — камень, 2 — медь, 3 — бронза, 4 — железо, 5 — сталь).",
+                        "Sets the tool type (pickaxe, hoe, knife, spear...) and mining tier (0 stone through 5 steel)."),
+                new TutorialStep(3, combatTab::getAttackComponent,
+                        "attackpower — Урон и дальность", "attackpower — Combat Stats",
+                        "Урон в ближнем бою и дистанция атаки. Полезно для охотничьего оружия, копий, ножей и инструментов.",
+                        "Melee attack damage and reach distance for hunting gear, weapons, and tools."),
+                new TutorialStep(3, combatTab::getSpeedComponent,
+                        "miningspeed — Скорость добычи", "miningspeed — Mining Speed",
+                        "Множители скорости разрушения блоков по материалам (wood, stone, soil, ore, plant и другим).",
+                        "Block-breaking speed multipliers per material (wood, stone, soil, ore, plant, etc.)."),
+                new TutorialStep(4, survivalTab::getNutritionComponent,
+                        "nutritionProps — Питательность", "nutritionProps — Nutrition",
+                        "Делает предмет съедобным: задаёт сытость, категорию еды (белок, овощи, злаки...), бонус к здоровью и опьянение.",
+                        "Makes the item edible with satiety, food category, health delta, and intoxication."),
+                new TutorialStep(4, survivalTab::getTransitionsComponent,
+                        "transitionableProps — Хранение и порча", "transitionableProps — Storage & Spoilage",
+                        "Управляет порчей (Perish), сушкой (Dry) и засолкой (Cure): сколько часов предмет свежий и во что превращается.",
+                        "Controls spoilage (Perish), drying (Dry), and curing (Cure): fresh hours, transition time, and resulting item."),
+                new TutorialStep(4, survivalTab::getCombustibleComponent,
+                        "combustibleProps — Печь и температура", "combustibleProps — Smelting & Cooking",
+                        "Параметры топлива (температура и время горения) либо готовки/плавки/обжига с указанием готового предмета.",
+                        "Fuel temperature & burn time, or cooking/smelting/firing temperature with output stack."),
+                new TutorialStep(5, behaviorsTab::getBehaviorsComponent,
+                        "behaviors — Поведения", "behaviors — Behaviors",
+                        "Подключает готовые механики вроде GroundStorable, чтобы предмет можно было красиво ставить на землю или столы.",
+                        "Attaches built-in behaviors like GroundStorable so players can place the item on the ground."),
+                new TutorialStep(5, behaviorsTab::getAttributesComponent,
+                        "attributes — Флаги и кастомный JSON", "attributes — Flags & Custom JSON",
+                        "Быстрые галочки полок/витрин/стоек + редактор произвольного JSON для любых своих параметров мода.",
+                        "Quick shelf/display/rack toggles plus a full JSON editor for any custom attributes your mod needs."),
+                new TutorialStep(6, langTab::getLangTableComponent,
+                        "Локализация RU / EN", "Localization RU / EN",
+                        "Таблица сама собирает все ключи item- и itemdesc- (включая варианты) и сохраняет сразу в lang/en.json и lang/ru.json.",
+                        "Automatically lists all item- and itemdesc- keys (including variants) and saves straight to en.json and ru.json."),
+                new TutorialStep(7, recipeTab::getGridComponent,
+                        "Сетка крафта 3×3", "3×3 Crafting Grid",
+                        "Впишите коды ингредиентов в ячейки (для блоков добавьте префикс block:) — паттерн и JSON рецепта соберутся автоматически.",
+                        "Type ingredient codes into slots (prefix block: for blocks) — pattern, dimensions, and JSON build automatically."),
+                new TutorialStep(8, () -> liveJsonArea,
+                        "Живой JSON (без потерь)", "Live Lossless JSON",
+                        "Здесь виден итоговый JSON предмета. Можно править его руками — комментарии, *ByType и кастомные ключи сохранятся.",
+                        "Live formatted item JSON. Edit by hand anytime — comments, *ByType overrides, and custom keys are preserved."),
+                new TutorialStep(9, modInfoTab::getGamePathComponent,
+                        "Путь к игре Vintage Story", "Vintage Story Game Path",
+                        "Укажите папку с установленной игрой — и студия сможет автоматически находить ванильные текстуры и модели.",
+                        "Point to your Vintage Story install folder so Mod Studio can resolve vanilla textures and shapes automatically."),
+                new TutorialStep(-1, () -> deployBtn,
+                        "Проверка и экспорт в игру", "Validate & Deploy to Game",
+                        "«Проверить мод» найдёт битые ссылки и ошибки, а «В Mods игры» или «Экспорт ZIP» сразу подготовят мод к запуску!",
+                        "'Validate Mod' checks for broken links and errors, while 'Deploy to Mods' or 'Export ZIP' packages your mod for playtesting!")
+        );
+    }
+
+    private JToolBar buildToolbar() {
+        JToolBar bar = new JToolBar();
+        bar.setFloatable(false);
+
+        newModBtn = new JButton(I18n.t("btn.newMod"));
+        JButton openModBtn = new JButton(I18n.t("btn.openMod"));
+        newItemBtn = new JButton(I18n.t("btn.newItem"));
+        JButton saveItemBtn = new JButton(I18n.t("btn.saveItem"));
+        validateBtn = new JButton(I18n.t("btn.validate"));
+        JButton exportZipBtn = new JButton(I18n.t("btn.exportZip"));
+        deployBtn = new JButton(I18n.t("btn.deploy"));
+        JButton refreshBtn = new JButton(I18n.t("btn.refresh"));
+        JButton tutorialBtn = new JButton(I18n.t("btn.tutorial"));
+        VsTheme.styleAccentButton(tutorialBtn);
+
+        newModBtn.addActionListener(e -> onNewMod());
+        openModBtn.addActionListener(e -> onOpenMod());
+        newItemBtn.addActionListener(e -> onNewItem());
+        saveItemBtn.addActionListener(e -> onSaveItem());
+        validateBtn.addActionListener(e -> {
+            runValidation();
+            tabs.setSelectedComponent(problemsTab);
+        });
+        exportZipBtn.addActionListener(e -> exportActiveModZip(this));
+        deployBtn.addActionListener(e -> deployActiveModToGame(this));
+        refreshBtn.addActionListener(e -> refreshWorkspaceTree());
+        tutorialBtn.addActionListener(e -> {
+            if (tutorialPanel.isVisible()) {
+                tutorialPanel.stopAndClose();
+            } else {
+                tutorialPanel.start();
+                revalidate();
+                repaint();
+            }
+        });
+
+        bar.add(newModBtn);
+        bar.add(openModBtn);
+        bar.addSeparator();
+        bar.add(newItemBtn);
+        bar.add(saveItemBtn);
+        bar.addSeparator();
+        bar.add(validateBtn);
+        bar.add(exportZipBtn);
+        bar.add(deployBtn);
+        bar.addSeparator();
+        bar.add(refreshBtn);
+        bar.addSeparator();
+        bar.add(tutorialBtn);
+        bar.add(Box.createHorizontalGlue());
+
+        workspaceBadge.setBorder(BorderFactory.createEmptyBorder(0, 8, 0, 12));
+        workspaceBadge.setFont(workspaceBadge.getFont().deriveFont(Font.BOLD));
+        workspaceBadge.setForeground(VsTheme.ACCENT_BRIGHT);
+        bar.add(workspaceBadge);
+        return bar;
+    }
+
+    private JSplitPane buildMainSplit() {
+        // Left: Workspace Tree
+        leftBrowserPanel = new JPanel(new BorderLayout(4, 4));
+        leftBrowserPanel.setBorder(BorderFactory.createTitledBorder(I18n.pick("Файлы мода", "Mod Workspace")));
+        workspaceTree.setRootVisible(true);
+        workspaceTree.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2) {
+                    onTreeNodeActivated();
+                }
+            }
+        });
+        leftBrowserPanel.add(new JScrollPane(workspaceTree), BorderLayout.CENTER);
+
+        JButton openSelectedBtn = new JButton(I18n.pick("Открыть выбранное", "Open Selected"));
+        openSelectedBtn.addActionListener(e -> onTreeNodeActivated());
+        leftBrowserPanel.add(openSelectedBtn, BorderLayout.SOUTH);
+
+        // Right: Studio Tabs
+        tabs.addTab(I18n.t("tab.general"), generalTab);
+        tabs.addTab(I18n.t("tab.visuals"), visualsTab);
+        tabs.addTab(I18n.t("tab.transforms"), transformsTab);
+        tabs.addTab(I18n.t("tab.combat"), combatTab);
+        tabs.addTab(I18n.t("tab.survival"), survivalTab);
+        tabs.addTab(I18n.t("tab.behaviors"), behaviorsTab);
+        tabs.addTab(I18n.t("tab.lang"), langTab);
+        tabs.addTab(I18n.t("tab.recipe"), recipeTab);
+        tabs.addTab(I18n.t("tab.json"), buildLiveJsonTab());
+        tabs.addTab(I18n.t("tab.modinfo"), modInfoTab);
+        tabs.addTab(I18n.t("tab.problems"), problemsTab);
+
+        tabs.addChangeListener(e -> {
+            if (tabs.getSelectedComponent() == langTab) {
+                applyTabsToItem();
+                langTab.loadForItem(currentItem);
+            }
+        });
+
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftBrowserPanel, tabs);
+        split.setDividerLocation(255);
+        return split;
+    }
+
+    private JPanel buildLiveJsonTab() {
+        JPanel p = new JPanel(new BorderLayout(6, 6));
+        p.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
+        liveJsonArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 13));
+        p.add(new JScrollPane(liveJsonArea), BorderLayout.CENTER);
+
+        JPanel btns = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 2));
+        JButton applyJsonBtn = new JButton(I18n.pick("Применить JSON к форме", "Apply JSON to Form"));
+        JButton formatBtn = new JButton(I18n.pick("Форматировать", "Format JSON"));
+        applyJsonBtn.addActionListener(e -> applyRawJsonToItem());
+        formatBtn.addActionListener(e -> {
+            try {
+                JsonObject obj = VsJson.parseObject(liveJsonArea.getText());
+                liveJsonArea.setText(VsJson.formatPretty(obj));
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(this, "Invalid JSON: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+            }
+        });
+        btns.add(applyJsonBtn);
+        btns.add(formatBtn);
+        p.add(btns, BorderLayout.SOUTH);
+        return p;
+    }
+
+    private JPanel buildStatusBar() {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setBorder(BorderFactory.createEmptyBorder(2, 8, 4, 8));
+        p.add(statusBar, BorderLayout.WEST);
+        return p;
+    }
+
+    private void onNewMod() {
+        ModWorkspace ws = ModDialogs.showNewModDialog(this);
+        if (ws != null) {
+            ModStudioContext.setActiveWorkspace(ws);
+            refreshWorkspaceTree();
+            modInfoTab.loadFromWorkspace();
+            statusBar.setText(I18n.pick("Создан мод: ", "Created mod: ") + ws.getRootDir());
+        }
+    }
+
+    private void onOpenMod() {
+        ModWorkspace current = ModStudioContext.getActiveWorkspace();
+        ModWorkspace ws = ModDialogs.showOpenModDialog(this, current != null ? current.getRootDir() : null);
+        if (ws != null) {
+            ModStudioContext.setActiveWorkspace(ws);
+            refreshWorkspaceTree();
+            modInfoTab.loadFromWorkspace();
+            statusBar.setText(I18n.pick("Открыт мод: ", "Opened mod: ") + ws.getRootDir());
+        }
+    }
+
+    private void onNewItem() {
+        ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+        if (ws == null) {
+            int r = JOptionPane.showConfirmDialog(this,
+                    I18n.pick("Мод ещё не открыт. Создать новый мод сейчас?", "No mod workspace open. Create a new mod now?"),
+                    "Mod Studio", JOptionPane.YES_NO_OPTION);
+            if (r == JOptionPane.YES_OPTION) {
+                onNewMod();
+                ws = ModStudioContext.getActiveWorkspace();
+            }
+            if (ws == null) return;
+        }
+        ItemDocument created = ModDialogs.showNewItemDialog(this, ws);
+        if (created != null) {
+            currentItem = created;
+            itemDirty = false;
+            loadItemIntoTabs(currentItem);
+            refreshWorkspaceTree();
+            tabs.setSelectedComponent(generalTab);
+            statusBar.setText(I18n.pick("Создан предмет: ", "Created item: ") + created.getCode());
+        }
+    }
+
+    private void onSaveItem() {
+        applyTabsToItem();
+        ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+        Path target = currentItem.getFilePath();
+        if (target == null) {
+            if (ws != null && !currentItem.getCode().isBlank()) {
+                target = ws.getItemTypesDir().resolve(currentItem.getCode() + ".json");
+            } else {
+                JFileChooser fc = new JFileChooser(".");
+                fc.setSelectedFile(new File((currentItem.getCode().isBlank() ? "item" : currentItem.getCode()) + ".json"));
+                if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+                target = fc.getSelectedFile().toPath();
+            }
+        }
+        try {
+            currentItem.save(target);
+            itemDirty = false;
+            refreshWorkspaceTree();
+            statusBar.setText(I18n.pick("Предмет сохранён: ", "Saved item: ") + target.getFileName());
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Save failed: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void onItemFormChanged() {
+        if (syncingJson) return;
+        applyTabsToItem();
+        itemDirty = true;
+        refreshLiveJsonText();
+    }
+
+    private void applyTabsToItem() {
+        generalTab.applyTo(currentItem);
+        visualsTab.applyTo(currentItem);
+        transformsTab.applyTo(currentItem);
+        combatTab.applyTo(currentItem);
+        survivalTab.applyTo(currentItem);
+        behaviorsTab.applyTo(currentItem);
+    }
+
+    private void loadItemIntoTabs(ItemDocument doc) {
+        syncingJson = true;
+        try {
+            generalTab.loadFrom(doc);
+            visualsTab.loadFrom(doc);
+            transformsTab.loadFrom(doc);
+            combatTab.loadFrom(doc);
+            survivalTab.loadFrom(doc);
+            behaviorsTab.loadFrom(doc);
+            langTab.loadForItem(doc);
+            refreshLiveJsonText();
+        } finally {
+            syncingJson = false;
+        }
+    }
+
+    private void refreshLiveJsonText() {
+        liveJsonArea.setText(currentItem.toPrettyJson());
+        liveJsonArea.setCaretPosition(0);
+    }
+
+    private void applyRawJsonToItem() {
+        try {
+            JsonObject parsed = VsJson.parseObject(liveJsonArea.getText());
+            currentItem.replaceRoot(parsed);
+            loadItemIntoTabs(currentItem);
+            itemDirty = true;
+            statusBar.setText(I18n.pick("JSON применён к форме (все кастомные поля сохранены).", "JSON applied to form (all custom fields preserved)."));
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "JSON parse error: " + ex.getMessage(), "JSON Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void refreshWorkspaceTree() {
+        treeRoot.removeAllChildren();
+        ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+        if (ws == null) {
+            treeRoot.setUserObject(I18n.pick("(Мод не открыт)", "(No mod opened)"));
+            workspaceBadge.setText(I18n.pick("Мод не открыт", "No mod opened"));
+            treeModel.reload();
+            return;
+        }
+
+        treeRoot.setUserObject(ws.getModId() + " (" + ws.getModInfo().getVersion() + ")");
+        workspaceBadge.setText(ws.getModInfo().getName() + " [" + ws.getModId() + " v" + ws.getModInfo().getVersion() + "]");
+
+        Path modInfoPath = ws.getRootDir().resolve("modinfo.json");
+        if (Files.isRegularFile(modInfoPath)) {
+            treeRoot.add(new DefaultMutableTreeNode(new AssetNode("modinfo.json", modInfoPath, "modinfo")));
+        }
+
+        addCategory(treeRoot, "itemtypes", ws.listItemTypes(), ws.getItemTypesDir(), "item");
+        addCategory(treeRoot, "shapes (3D)", ws.listShapes(), ws.getShapesDir(), "shape");
+        addCategory(treeRoot, "textures", ws.listTextures(), ws.getTexturesDir(), "texture");
+        addCategory(treeRoot, "recipes/grid", ws.listGridRecipes(), ws.getGridRecipesDir(), "recipe");
+
+        DefaultMutableTreeNode langNode = new DefaultMutableTreeNode("lang");
+        for (String code : new String[]{"en", "ru"}) {
+            Path lf = ws.getLangFile(code);
+            if (Files.isRegularFile(lf)) {
+                langNode.add(new DefaultMutableTreeNode(new AssetNode(code + ".json", lf, "lang")));
+            }
+        }
+        treeRoot.add(langNode);
+
+        treeModel.reload();
+        for (int i = 0; i < workspaceTree.getRowCount(); i++) {
+            workspaceTree.expandRow(i);
+        }
+        visualsTab.refreshWorkspaceChoices();
+        modInfoTab.loadFromWorkspace();
+    }
+
+    private void addCategory(DefaultMutableTreeNode parent, String title, List<Path> files, Path baseDir, String kind) {
+        DefaultMutableTreeNode cat = new DefaultMutableTreeNode(title + " (" + files.size() + ")");
+        for (Path f : files) {
+            String rel = baseDir.relativize(f).toString().replace('\\', '/');
+            cat.add(new DefaultMutableTreeNode(new AssetNode(rel, f, kind)));
+        }
+        parent.add(cat);
+    }
+
+    private void onTreeNodeActivated() {
+        TreePath sel = workspaceTree.getSelectionPath();
+        if (sel == null) return;
+        DefaultMutableTreeNode node = (DefaultMutableTreeNode) sel.getLastPathComponent();
+        if (!(node.getUserObject() instanceof AssetNode asset)) return;
+
+        switch (asset.kind()) {
+            case "modinfo" -> {
+                modInfoTab.loadFromWorkspace();
+                tabs.setSelectedComponent(modInfoTab);
+            }
+            case "item" -> {
+                try {
+                    currentItem = ItemDocument.load(asset.path());
+                    itemDirty = false;
+                    loadItemIntoTabs(currentItem);
+                    tabs.setSelectedComponent(generalTab);
+                    statusBar.setText(I18n.pick("Открыт предмет: ", "Opened item: ") + asset.label());
+                } catch (Exception ex) {
+                    JOptionPane.showMessageDialog(this, "Failed to open item: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+                }
+            }
+            case "shape" -> {
+                if (ModelCreator.Instance != null) {
+                    ModelCreator.Instance.LoadFile(asset.path().toString());
+                    ModelCreator.Instance.toFront();
+                    statusBar.setText(I18n.pick("Модель загружена в 3D-редактор: ", "Loaded into 3D viewport: ") + asset.label());
+                }
+            }
+            case "recipe" -> {
+                recipeTab.loadRecipeFile(asset.path());
+                tabs.setSelectedComponent(recipeTab);
+                statusBar.setText(I18n.pick("Открыт рецепт: ", "Opened recipe: ") + asset.label());
+            }
+            case "lang" -> {
+                langTab.loadForItem(currentItem);
+                tabs.setSelectedComponent(langTab);
+            }
+            case "texture" -> {
+                ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+                String assetPath = ws != null ? ws.toAssetPath(asset.path(), ws.getTexturesDir(), ".png") : asset.label();
+                Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(assetPath), null);
+                statusBar.setText(I18n.pick("Путь текстуры скопирован в буфер: ", "Texture asset path copied: ") + assetPath);
+            }
+        }
+    }
+
+    private void runValidation() {
+        ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+        List<ModValidator.ValidationIssue> issues = new ModValidator().validateWorkspace(ws);
+        problemsTab.setIssues(issues);
+        statusBar.setText(I18n.pick("Проверка завершена. Найдено записей: ", "Validation complete. Issues: ") + issues.size());
+    }
+}

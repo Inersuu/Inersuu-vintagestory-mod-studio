@@ -1,0 +1,95 @@
+plugins {
+    id 'java'
+    id 'application'
+}
+
+group = 'at.vintagestory'
+version = '2.0.0-modstudio'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(23)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+sourceSets {
+    main {
+        java {
+            srcDirs = ['src']
+        }
+        resources {
+            srcDirs = ['assets']
+        }
+    }
+    test {
+        java {
+            srcDirs = ['test']
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.formdev:flatlaf:3.5.4'
+    implementation 'com.google.code.gson:gson:2.11.0'
+
+    // Legacy LWJGL 2 runtime (verified working on Java 23)
+    implementation files(
+        'libs/lwjgl.jar',
+        'libs/lwjgl_util.jar',
+        'libs/slick-util.jar'
+    )
+
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 23
+}
+
+application {
+    mainClass = 'at.vintagestory.modelcreator.Start'
+    applicationDefaultJvmArgs = [
+        '-Dfile.encoding=UTF-8',
+        '-Dsun.java2d.uiScale.enabled=true'
+    ]
+}
+
+tasks.named('run') {
+    workingDir = projectDir
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+tasks.named('jar') {
+    manifest {
+        attributes(
+            'Main-Class': 'at.vintagestory.modelcreator.Start',
+            'Implementation-Title': 'Vintage Story Model & Mod Studio',
+            'Implementation-Version': project.version
+        )
+    }
+}
+
+distributions {
+    main {
+        contents {
+            from('natives') {
+                into('natives')
+                exclude('**/swt.jar')
+            }
+            from('assets') {
+                into('assets')
+            }
+            from('colors.jsonc')
+        }
+    }
+}

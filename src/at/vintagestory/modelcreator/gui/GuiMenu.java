@@ -28,8 +28,12 @@ import javax.swing.SwingUtilities;
 import javax.swing.filechooser.FileNameExtensionFilter;
 
 import at.vintagestory.modelcreator.ModelCreator;
+import at.vintagestory.modelcreator.enums.EnumAxis;
 import at.vintagestory.modelcreator.model.Animation;
 import at.vintagestory.modelcreator.model.Element;
+import at.vintagestory.modelcreator.modstudio.I18n;
+import at.vintagestory.modelcreator.modstudio.gui.ModStudioFrame;
+import at.vintagestory.modelcreator.modstudio.util.ElementMirrorUtil;
 import at.vintagestory.modelcreator.util.Mat4f;
 import at.vintagestory.modelcreator.util.UVMapExporter;
 import at.vintagestory.modelcreator.util.screenshot.AnimatedGifCapture;
@@ -37,10 +41,6 @@ import at.vintagestory.modelcreator.util.screenshot.AnimationPngCapture;
 import at.vintagestory.modelcreator.util.screenshot.PendingScreenshot;
 import at.vintagestory.modelcreator.util.screenshot.ScreenshotCallback;
 import at.vintagestory.modelcreator.util.screenshot.Uploader;
-
-import org.eclipse.swt.*;
-import org.eclipse.swt.widgets.*;
-import org.eclipse.swt.widgets.FileDialog;
 
 public class GuiMenu extends JMenuBar
 {
@@ -152,6 +152,24 @@ public class GuiMenu extends JMenuBar
 	private JMenu helpMenu;
 	private JMenuItem itemControls;
 	private JMenuItem itemCredits;
+
+	/* Mod Studio */
+	private JMenu menuModStudio;
+	private JMenuItem itemOpenModStudio;
+	private JMenuItem itemNewMod;
+	private JMenuItem itemOpenMod;
+	private JMenuItem itemVsGamePath;
+	private JMenuItem itemExportModZip;
+	private JMenuItem itemDeployMod;
+	private JMenu menuLanguage;
+	private JMenuItem itemLangRu;
+	private JMenuItem itemLangEn;
+
+	/* Mirror tools */
+	private JMenu itemMirrorElement;
+	private JMenuItem itemMirrorX;
+	private JMenuItem itemMirrorY;
+	private JMenuItem itemMirrorZ;
 
 	
 	public GuiMenu(ModelCreator creator)
@@ -311,6 +329,25 @@ public class GuiMenu extends JMenuBar
 			triCount = createItem("Count triangles", "Count amount of triangles used in this model", 0, Icons.coin);
 			
 			autoAnimCodes = createItem("Autogenerate animation codes", "Takes all animation names, makes them lowercase, replaces spaces with dashes and sets the animation code to that value", 0, Icons.coin);
+
+			itemMirrorElement = new JMenu(I18n.t("menu.mirror"));
+			itemMirrorX = createItem(I18n.t("menu.mirrorX"), "Mirror selected element and children across X", 0, Icons.inout);
+			itemMirrorY = createItem(I18n.t("menu.mirrorY"), "Mirror selected element and children across Y", 0, Icons.inout);
+			itemMirrorZ = createItem(I18n.t("menu.mirrorZ"), "Mirror selected element and children across Z", 0, Icons.inout);
+		}
+
+		menuModStudio = new JMenu(I18n.t("menu.modstudio"));
+		{
+			itemOpenModStudio = createItem(I18n.t("menu.openStudio"), "Open Vintage Story Mod Studio", KeyEvent.VK_M, Icons.cube);
+			itemOpenModStudio.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_M, Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx()));
+			itemNewMod = createItem(I18n.t("menu.newMod"), "Create new Vintage Story mod workspace", 0, Icons.cube);
+			itemOpenMod = createItem(I18n.t("menu.openMod"), "Open existing Vintage Story mod folder", 0, Icons.disk);
+			itemVsGamePath = createItem(I18n.t("menu.gamePath"), "Set Vintage Story game install directory", 0, Icons.disk);
+			itemExportModZip = createItem(I18n.t("menu.exportZip"), "Package active mod as .zip", 0, Icons.disk);
+			itemDeployMod = createItem(I18n.t("menu.deployMods"), "Copy active mod to VintagestoryData/Mods", 0, Icons.disk);
+			menuLanguage = new JMenu(I18n.t("menu.language"));
+			itemLangRu = createItem("Русский", "Switch Mod Studio language to Russian", 0, null);
+			itemLangEn = createItem("English", "Switch Mod Studio language to English", 0, null);
 		}
 
 		
@@ -388,6 +425,11 @@ public class GuiMenu extends JMenuBar
 		menuTools.add(itemRotateModel90Deg);
 		itemRotateModel90Deg.add(itemRotateModel90DegClockwise);
 		itemRotateModel90Deg.add(itemRotateModel90DegAntiClockwise);
+
+		menuTools.add(itemMirrorElement);
+		itemMirrorElement.add(itemMirrorX);
+		itemMirrorElement.add(itemMirrorY);
+		itemMirrorElement.add(itemMirrorZ);
 		
 		menuTools.add(itemAutoWind);
 
@@ -429,11 +471,25 @@ public class GuiMenu extends JMenuBar
 		menuFile.addSeparator();
 		menuFile.add(itemExit);
 
+		menuModStudio.add(itemOpenModStudio);
+		menuModStudio.addSeparator();
+		menuModStudio.add(itemNewMod);
+		menuModStudio.add(itemOpenMod);
+		menuModStudio.add(itemVsGamePath);
+		menuModStudio.addSeparator();
+		menuModStudio.add(itemExportModZip);
+		menuModStudio.add(itemDeployMod);
+		menuModStudio.addSeparator();
+		menuLanguage.add(itemLangRu);
+		menuLanguage.add(itemLangEn);
+		menuModStudio.add(menuLanguage);
+
 		add(menuFile);
 		add(menuEdit);
 		add(menuView);
 		add(menuProject);
 		add(menuTools);
+		add(menuModStudio);
 		add(Box.createHorizontalGlue());
 		add(exportMenu);
 		add(helpMenu);
@@ -456,6 +512,32 @@ public class GuiMenu extends JMenuBar
 		itemLoad.setAccelerator(strokes[1]);
 		itemSave.setAccelerator(strokes[2]);
 		itemReloadTextures.setAccelerator(strokes[3]);
+
+		itemOpenModStudio.addActionListener(e -> ModStudioFrame.showStudio());
+		itemNewMod.addActionListener(e -> ModStudioFrame.openNewModWizard());
+		itemOpenMod.addActionListener(e -> ModStudioFrame.openExistingModChooser());
+		itemVsGamePath.addActionListener(e -> {
+			JFileChooser chooser = new JFileChooser(ModelCreator.prefs.get("vsGamePath", "."));
+			chooser.setDialogTitle(I18n.t("menu.gamePath"));
+			chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+			if (chooser.showOpenDialog(creator) == JFileChooser.APPROVE_OPTION) {
+				ModelCreator.prefs.put("vsGamePath", chooser.getSelectedFile().getAbsolutePath());
+			}
+		});
+		itemExportModZip.addActionListener(e -> ModStudioFrame.exportActiveModZip(creator));
+		itemDeployMod.addActionListener(e -> ModStudioFrame.deployActiveModToGame(creator));
+		itemLangRu.addActionListener(e -> {
+			I18n.setLanguage(I18n.LANG_RU);
+			JOptionPane.showMessageDialog(creator, "Язык переключён на Русский. Перезапустите окно для полного обновления подписей.");
+		});
+		itemLangEn.addActionListener(e -> {
+			I18n.setLanguage(I18n.LANG_EN);
+			JOptionPane.showMessageDialog(creator, "Language switched to English. Reopen window to refresh all labels.");
+		});
+
+		itemMirrorX.addActionListener(e -> mirrorSelected(EnumAxis.X));
+		itemMirrorY.addActionListener(e -> mirrorSelected(EnumAxis.Y));
+		itemMirrorZ.addActionListener(e -> mirrorSelected(EnumAxis.Z));
 
 		// So much code just for setting up a hotkey
 		// Java swing is so mentally retarded -_-
@@ -982,39 +1064,47 @@ public class GuiMenu extends JMenuBar
 	public static String getFilePathFromFileOpenDialog(String dialogtitle, String filterPath, String filterName, String filterExt) {
 		String lastLoc = lastOpenLocations.get(filterName);
 		if (lastLoc != null) filterPath = lastLoc;
-		
-		Display display = new Display ();
-        Shell shell = new Shell (display);
-		FileDialog dialog = new FileDialog (shell, SWT.OPEN);
-		String [] filterNames = new String [] {filterName};
-        String [] filterExtensions = new String [] {filterExt};
-        dialog.setText(dialogtitle);
-        dialog.setFilterNames (filterNames);
-        dialog.setFilterExtensions (filterExtensions);
-        dialog.setFilterPath (filterPath);
-        dialog.open();
-        
-        String result = null;
-        
-        String[] selectedFileNames = dialog.getFileNames();
-        String filePath = dialog.getFilterPath();
-        for(String fileName : selectedFileNames) {
-        	result = filePath + File.separator + fileName;
-			break;
-        }
-        shell.close();
-        while (!shell.isDisposed ()) {
-            if (!display.readAndDispatch ()) display.sleep ();
-        }
-        display.dispose();
-        
-        if (result != null) {
-        	lastOpenLocations.put(filterName, filePath);
-        }
-        
-        return result;
+
+		File initialDir = new File(filterPath);
+		if (initialDir.isFile()) {
+			initialDir = initialDir.getParentFile();
+		}
+
+		java.awt.FileDialog dialog = new java.awt.FileDialog(ModelCreator.Instance, dialogtitle, java.awt.FileDialog.LOAD);
+		if (initialDir != null && initialDir.exists()) {
+			dialog.setDirectory(initialDir.getAbsolutePath());
+		}
+		if (filterExt != null && !filterExt.isEmpty()) {
+			dialog.setFile(filterExt);
+			String cleanExt = filterExt.replace("*", "").toLowerCase();
+			dialog.setFilenameFilter((dir, name) -> name.toLowerCase().endsWith(cleanExt));
+		}
+		dialog.setVisible(true);
+
+		String fileName = dialog.getFile();
+		String dirPath = dialog.getDirectory();
+		dialog.dispose();
+
+		if (fileName == null || dirPath == null) {
+			return null;
+		}
+
+		File selected = new File(dirPath, fileName);
+		lastOpenLocations.put(filterName, dirPath);
+		return selected.getAbsolutePath();
 	}
 	
+
+	private void mirrorSelected(EnumAxis axis) {
+		Element elem = ModelCreator.currentProject != null ? ModelCreator.currentProject.SelectedElement : null;
+		if (elem == null) {
+			JOptionPane.showMessageDialog(creator, I18n.pick("Сначала выберите элемент в дереве справа.", "Select an element in the tree first."));
+			return;
+		}
+		ElementMirrorUtil.mirror(elem, axis);
+		ModelCreator.DidModify();
+		ModelCreator.updateValues(null);
+	}
 
 	private void OnLoadFile()
 	{

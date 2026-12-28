@@ -49,28 +49,18 @@ public class Exporter
 
 	public File writeJSONFile(File file)
 	{
-		PrintWriter fw;
-		BufferedWriter writer;
 		try
 		{
 			ByteArrayOutputStream baos = new ByteArrayOutputStream();
-			OutputStreamWriter outWriter = new OutputStreamWriter(baos);
-			writer = new BufferedWriter(outWriter);
-			writeComponents(writer);
-			writer.close();
-			
-			if (!file.exists())
-			{
-				file.createNewFile();
+			try (BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(baos, java.nio.charset.StandardCharsets.UTF_8))) {
+				writeComponents(writer);
 			}
-			
-			fw = new PrintWriter(file);
-			fw.write(baos.toString());
-			fw.close();
-			
-			outWriter.close();
-			baos.close();
-			
+
+			File parent = file.getParentFile();
+			if (parent != null && !parent.exists()) {
+				parent.mkdirs();
+			}
+			java.nio.file.Files.writeString(file.toPath(), baos.toString(java.nio.charset.StandardCharsets.UTF_8), java.nio.charset.StandardCharsets.UTF_8);
 			return file;
 		}
 		catch (IOException e)
@@ -100,10 +90,15 @@ public class Exporter
 			String textureBasePath = ModelCreator.prefs.get("texturePath", ".");
 			
 			String subPath = tex.getFilePath();
-			if (subPath.contains(textureBasePath)) subPath = tex.getFilePath().substring(textureBasePath.length()  + 1);
-			else {
-				int index = tex.getFilePath().indexOf("assets"+File.separator+"textures"+File.separator);
-				if (index>0) subPath = tex.getFilePath().substring(index + "assets/textures/".length());
+			String normalized = subPath.replace('\\', '/');
+			String normBase = textureBasePath.replace('\\', '/');
+			if (!normBase.equals(".") && normalized.startsWith(normBase + "/")) {
+				subPath = normalized.substring(normBase.length() + 1);
+			} else {
+				int texIdx = normalized.indexOf("/textures/");
+				if (texIdx >= 0) {
+					subPath = normalized.substring(texIdx + "/textures/".length());
+				}
 			}
 			subPath = subPath.replace('\\', '/').replace(".png", "");
 			
