@@ -28,7 +28,7 @@ public class TutorialOverlayPanel extends JPanel {
     private static final float CHAR_STEP_MS = 17f;
     private static final float CHAR_FADE_MS = 170f;
     private static final float SPOT_MOVE_MS = 220f;
-    private static final int CALLOUT_WIDTH = 390;
+    private static final int CALLOUT_WIDTH = 430;
     private static final int SPOT_PAD = 6;
     private static final int GAP = 14;
 
@@ -56,6 +56,7 @@ public class TutorialOverlayPanel extends JPanel {
     private final JButton backBtn = new JButton();
     private final JButton nextBtn = new JButton();
     private final JButton closeBtn = new JButton("✕");
+    private final JComponent progressBar;
     private final LetterFadeCanvas textCanvas = new LetterFadeCanvas();
 
     public TutorialOverlayPanel(List<TutorialStep> steps, IntConsumer onSelectTab, Runnable onClose) {
@@ -105,7 +106,7 @@ public class TutorialOverlayPanel extends JPanel {
         JPanel header = new JPanel(new BorderLayout(8, 0));
         header.setOpaque(false);
 
-        JPanel titleWrap = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        JPanel titleWrap = new JPanel(new BorderLayout(6, 0));
         titleWrap.setOpaque(false);
 
         stepBadge.setOpaque(true);
@@ -117,8 +118,8 @@ public class TutorialOverlayPanel extends JPanel {
         paramTitleLabel.setForeground(VsTheme.ACCENT_BRIGHT);
         paramTitleLabel.setFont(paramTitleLabel.getFont().deriveFont(Font.BOLD, 13.5f));
 
-        titleWrap.add(stepBadge);
-        titleWrap.add(paramTitleLabel);
+        titleWrap.add(stepBadge, BorderLayout.WEST);
+        titleWrap.add(paramTitleLabel, BorderLayout.CENTER);
         header.add(titleWrap, BorderLayout.CENTER);
 
         closeBtn.setFocusable(false);
@@ -140,9 +141,34 @@ public class TutorialOverlayPanel extends JPanel {
         });
         calloutCard.add(textCanvas, BorderLayout.CENTER);
 
-        // Card footer: Back & Next buttons (plus X in header = 3 controls)
-        JPanel footer = new JPanel(new BorderLayout(8, 0));
+        // Card footer: sleek warm-brass progress bar + Back & Next buttons (plus X in header = 3 controls)
+        progressBar = new JComponent() {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                int w = getWidth();
+                int h = getHeight();
+                g2.setColor(new Color(0x46, 0x3D, 0x35));
+                g2.fillRoundRect(0, 0, w, h, h, h);
+                if (!steps.isEmpty()) {
+                    float frac = Math.min(1f, Math.max(0f, (currentStepIndex + 1f) / steps.size()));
+                    int fillW = Math.max(h, Math.round(w * frac));
+                    g2.setColor(VsTheme.ACCENT_BRIGHT);
+                    g2.fillRoundRect(0, 0, Math.min(w, fillW), h, h, h);
+                }
+                g2.dispose();
+            }
+        };
+        progressBar.setOpaque(false);
+        progressBar.setPreferredSize(new Dimension(CALLOUT_WIDTH - 26, 4));
+
+        JPanel footer = new JPanel(new BorderLayout(0, 7));
         footer.setOpaque(false);
+        footer.add(progressBar, BorderLayout.NORTH);
+
+        JPanel footerBtns = new JPanel(new BorderLayout(8, 0));
+        footerBtns.setOpaque(false);
 
         backBtn.setText(I18n.pick("← Назад", "← Back"));
         backBtn.setFocusable(false);
@@ -159,8 +185,9 @@ public class TutorialOverlayPanel extends JPanel {
             }
         });
 
-        footer.add(backBtn, BorderLayout.WEST);
-        footer.add(nextBtn, BorderLayout.EAST);
+        footerBtns.add(backBtn, BorderLayout.WEST);
+        footerBtns.add(nextBtn, BorderLayout.EAST);
+        footer.add(footerBtns, BorderLayout.SOUTH);
         calloutCard.add(footer, BorderLayout.SOUTH);
 
         add(calloutCard);
@@ -218,17 +245,32 @@ public class TutorialOverlayPanel extends JPanel {
         if (step.tabIndex() >= 0 && onSelectTab != null) {
             onSelectTab.accept(step.tabIndex());
         }
+        step.runBeforeShow();
+        progressBar.repaint();
 
         textStartNanos = System.nanoTime();
         textCanvas.setText(step.text(), CALLOUT_WIDTH - 28);
 
-        // Let Swing finish tab layout / scrolling before measuring exact component coordinates
+        // Let Swing finish tab / sub-tab layout & scrolling before measuring exact component coordinates
         SwingUtilities.invokeLater(() -> {
+            if (!isVisible()) return;
             JComponent target = step.resolveTarget();
-            if (target != null && target.isShowing()) {
-                target.scrollRectToVisible(new Rectangle(0, 0, target.getWidth(), target.getHeight()));
+            if (target != null) {
+                Container rootAncestor = SwingUtilities.getWindowAncestor(target);
+                if (rootAncestor != null) {
+                    rootAncestor.validate();
+                }
+                if (target.isShowing()) {
+                    target.scrollRectToVisible(new Rectangle(0, 0, target.getWidth(), target.getHeight()));
+                    Container vp = SwingUtilities.getAncestorOfClass(JViewport.class, target);
+                    if (vp != null) {
+                        vp.revalidate();
+                        vp.doLayout();
+                    }
+                }
             }
             SwingUtilities.invokeLater(() -> {
+                if (!isVisible()) return;
                 recomputeTargetBounds(true);
                 animTimer.restart();
             });
@@ -277,7 +319,7 @@ public class TutorialOverlayPanel extends JPanel {
     private void positionCalloutCard(Rectangle spot) {
         int cardW = CALLOUT_WIDTH;
         int textH = textCanvas.getComputedHeight();
-        int cardH = Math.max(122, textH + 86);
+        int cardH = Math.max(138, textH + 108);
 
         int glassW = Math.max(cardW + 24, getWidth());
         int glassH = Math.max(cardH + 24, getHeight());

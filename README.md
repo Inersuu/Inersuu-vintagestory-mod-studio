@@ -18,22 +18,21 @@ Enhanced fork of the official [Vintage Story Model Creator](https://github.com/a
 
 ### Integrated Mod Studio (Single-Window `◫ VS Model Creator ⇄ ◈ VS Mod Studio` or `Ctrl+M`)
 - **Unified Single Window:** Switch seamlessly between **VS Model Creator** and **VS Mod Studio** inside one window (with automatic LWJGL message-pump handling so Swing stays responsive).
-- **Responsive Right-Side 3D Preview Dock:** Toggle live 3D transform preview right inside Mod Studio — orbits with mouse drag, zooms with scroll wheel, adapts proportionally to window width, and displays `guiTransform` slot frame, `groundTransform` plane, and hand anchor axes.
+- **Responsive Right-Side 3D Preview Dock (Real Textured Rendering):** Toggle live 3D transform preview right inside Mod Studio — renders real nearest-neighbor pixel-art textures via `TexturedQuadRasterizer` (with alpha cutout and directional shading), orbits with mouse drag, zooms with scroll wheel, adapts proportionally to window width, and displays `guiTransform` slot frame, `groundTransform` plane, and hand anchor axes.
 - **Full Vanilla + Mods Autocomplete & Auto-Dependencies:** Indexes all 6,000+ vanilla Vintage Story items/blocks (with Russian & English names) plus active mod and installed mods (folders & `.zip` archives) from `VintagestoryData/Mods`. Picking an external mod's item automatically adds it to `dependencies` in `modinfo.json` (plus a full Dependencies table in **Mod Info**).
-- **Mod Workspace Browser:** Create a new mod scaffold (`modinfo.json` + `assets/<modid>/{shapes, textures, itemtypes, recipes/grid, lang}`) or open an existing mod folder. Double-click any item to edit it and preview its 3D model automatically.
-- **Full Custom Item Editor (11 tabs, bidirectional Form ⇄ JSON):**
-  - **General:** `code`, `class`, `maxstacksize`, `durability`, `materialDensity`, `storageFlags`, `creativeinventory`, and `variantgroups`.
-  - **Shape & Textures:** Direct 3D viewport bridge (open/pull/save current 3D shape and texture mappings, including `shapeByType` fallback).
-  - **Transforms (Live 3D Preview):** Edit `guiTransform`, `fpHandTransform`, `tpHandTransform`, `tpOffHandTransform`, and `groundTransform` live in both the right-side preview dock and the main 3D viewport.
-  - **Tool & Combat:** `tool`, `tooltier`, `attackpower`, `attackRange`, `damagedby`, and per-material `miningspeed`.
-  - **Food / Storage / Smelting:** `nutritionProps`, `transitionableProps` (Perish / Dry / Cure), `combustibleProps` (fuel / smelt / cook / bake / fire), `grindingProps`, and `crushingProps` (with item/block autocomplete).
-  - **Behaviors & Attributes:** `behaviors` (`GroundStorable`, etc.), quick shelf/display/rack toggles, and a raw JSON attributes editor.
-  - **Localization (RU / EN):** Auto-expands `variantgroups` into `item-` / `itemdesc-` keys and saves directly to `lang/en.json` and `lang/ru.json` (UTF-8).
-  - **Visual 3×3 Grid Recipe Builder:** Generates and edits `recipes/grid/*.json` (shaped, shapeless, and multi-variant recipe arrays) with full live autocomplete.
-  - **Live JSON & ModInfo:** Lossless JSON editing, editable `dependencies` table, and auto-detected Vintage Story game install path.
-- **7 Ready-to-Use Item Presets:** Blank, Material/Ore/Ingot, Tool/Farming, Weapon/Hunting/Fishing, Food/Dish, Pottery/Container, Wearable.
-- **Interactive Spotlight Tutorial (`? Обучение` / `? Tutorial`):** 27-step guided walkthrough that highlights each exact parameter with a smooth per-letter fade-in callout card (`Back` / `Next` / `✕`).
-- **Mod Validator & One-Click Export:** Checks duplicate codes, missing shapes/textures/translations, and recipe errors; exports clean `.zip` archives or deploys straight to `%APPDATA%\VintagestoryData\Mods\<modid>_dev`.
+- **Vanilla Assets Browser (`Ваниль` / `Vanilla`):** Async browser across `assets/survival` and `assets/game` with instant search, category filters, formatted JSON / crisp zoomed PNG preview, 1-click **Copy to Mod**, and 1-click **Create JSON Patch**.
+- **Mod Workspace Browser:** Create a new mod scaffold or open an existing mod folder. Tree view organizes `itemtypes`, `blocktypes`, `shapes`, `textures`, `recipes/{grid,knapping,smithing,clayforming,alloy,barrel,cooking}`, `patches`, `entities`, `worldgen/{deposits,blockpatches}`, `lang`, and `src (C#)` — double-clicking any file opens it directly in its matching editor tab!
+- **Full Custom Item, Block, Recipe, Patch, Texture, Worldgen & C# Editors (18 scrollable tabs, bidirectional Form ⇄ JSON):**
+  - **Items (General, Shape & Textures, Transforms 3D, Tool & Combat, Food/Storage/Smelting, Behaviors & Attributes, Localization RU/EN, Live JSON):** Full lossless editing with 7 ready-to-use item presets.
+  - **Block Editor (`blocktypes/*.json`):** 6 block presets (Solid Stone, Wood, Custom 3D Shape, Glowing Lamp with `lightHsv`, Ore Block with drops, Decorative Plant), drawtype/material/resistance/mining tier, textures, drops with autocomplete, sounds, creative inventory, behaviors & variantgroups.
+  - **Visual 3×3 Grid & Voxel Recipe Builders:** Shaped/shapeless grid recipes plus interactive layer-by-layer voxel painter for Knapping (10×10), Smithing (16×16), and Clayforming (16×16).
+  - **Special Recipes (`Alloy` / `Barrel` / `Cooking Pot`):** Dedicated sub-tabs for crucible alloys (with ratio-sum indicator), barrel recipes (litres/quantity & `sealHours`), and cooking pot meals (`perishableProps`, `validStacks`, optional `cooksInto`).
+  - **JSON Patch Editor (`patches/*.json`):** Operations table (`replace`/`add`/`remove`/`move`/`addmerge`/`addeach`), quick templates, condition editor, and live JSON sync.
+  - **Texture Studio (Pixel-Art & HSB Recolor):** Built-in 16×16/32×32/64×64 pixel-art editor with 1x–24x zoom, checkerboard backdrop, pencil/eraser/eyedropper/flood-fill, 30-step Undo, 16-swatch Vintage Story material palette, and live non-destructive HSB Hue/Saturation/Brightness recolor sliders (saving automatically refreshes the 3D preview!).
+  - **Entities & Worldgen (`entities`, `worldgen/deposits`, `worldgen/blockpatches`):** Presets for Passive/Hostile/NPC entities, ore deposits (triesPerChunk, generator, inblock/placeblock/surfaceBlock, radius/yPosRel/thickness), and climate-filtered blockpatches.
+  - **C# Code-Mod Studio (.NET 10 / Vintage Story 1.22.7):** Scaffolds `.csproj` (`net10.0`, `VintagestoryAPI.dll` references) and `ModSystem` / `Item` / `Block` / `BlockEntity` classes, edits C# files in-studio, runs async `dotnet build -c Release`, and deploys compiled `.dll` + `modinfo.json` + `assets/` directly to `Mods`.
+- **Interactive Spotlight Tutorial (`? Обучение` / `? Tutorial`):** Guided walkthrough highlighting every major studio capability and parameter with a smooth per-letter fade-in callout card (`Back` / `Next` / `✕`).
+- **Mod Validator & One-Click Export:** Validates `modinfo.json`, `itemtypes`, `blocktypes`, all 7 recipe types, `patches`, `entities`, `worldgen/deposits`, `worldgen/blockpatches`, shapes, textures, and translations; exports clean `.zip` archives or deploys straight to `%APPDATA%\VintagestoryData\Mods\<modid>_dev`.
 
 ### 3D Model Editor Improvements
 - **Mirror Element (X / Y / Z)** under `Tools → Mirror Element` (mirrors selected cube and its children recursively).

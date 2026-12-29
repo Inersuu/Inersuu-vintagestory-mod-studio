@@ -29,6 +29,7 @@ public class ProblemsTab extends JPanel {
     };
 
     private final JLabel summaryLabel = new JLabel(I18n.pick("Нажмите «Проверить мод» для валидации.", "Click 'Validate Mod' to check the workspace."));
+    private final JScrollPane problemsScroll;
 
     public ProblemsTab(Runnable onRunValidation) {
         setLayout(new BorderLayout(8, 8));
@@ -62,7 +63,12 @@ public class ProblemsTab extends JPanel {
             }
         });
 
-        add(new JScrollPane(table), BorderLayout.CENTER);
+        problemsScroll = new JScrollPane(table);
+        add(problemsScroll, BorderLayout.CENTER);
+    }
+
+    public JComponent getProblemsTableComponent() {
+        return problemsScroll;
     }
 
     public void setIssues(List<ModValidator.ValidationIssue> issues) {

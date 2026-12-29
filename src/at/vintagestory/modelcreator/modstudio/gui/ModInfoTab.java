@@ -38,6 +38,7 @@ public class ModInfoTab extends JPanel {
     private final JTable depsTable = new JTable(depsModel);
 
     private final JPanel formPanel;
+    private final JPanel depsPanel;
     private final JPanel gamePanel;
 
     public ModInfoTab(Supplier<ModWorkspace> workspaceSupplier, Runnable onSaved) {
@@ -62,7 +63,7 @@ public class ModInfoTab extends JPanel {
         addRow(formPanel, g, 5, I18n.pick("Описание:", "Description:"), new JScrollPane(descArea));
 
         // Dependencies table panel
-        JPanel depsPanel = new JPanel(new BorderLayout(4, 4));
+        depsPanel = new JPanel(new BorderLayout(4, 4));
         depsPanel.setBorder(BorderFactory.createTitledBorder(
                 I18n.pick("Зависимости мода (dependencies в modinfo.json)", "Mod Dependencies (modinfo.json)")));
         depsTable.setRowHeight(24);
@@ -120,6 +121,7 @@ public class ModInfoTab extends JPanel {
     }
 
     public JComponent getModInfoComponent() { return formPanel; }
+    public JComponent getDependenciesComponent() { return depsPanel; }
     public JComponent getGamePathComponent() { return gamePanel; }
 
     public void loadFromWorkspace() {

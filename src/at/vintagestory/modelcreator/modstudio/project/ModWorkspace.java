@@ -145,6 +145,46 @@ public class ModWorkspace {
         return getAssetsDomainDir().resolve("recipes").resolve("grid");
     }
 
+    public Path getKnappingRecipesDir() {
+        return getAssetsDomainDir().resolve("recipes").resolve("knapping");
+    }
+
+    public Path getSmithingRecipesDir() {
+        return getAssetsDomainDir().resolve("recipes").resolve("smithing");
+    }
+
+    public Path getClayformingRecipesDir() {
+        return getAssetsDomainDir().resolve("recipes").resolve("clayforming");
+    }
+
+    public Path getAlloyRecipesDir() {
+        return getAssetsDomainDir().resolve("recipes").resolve("alloy");
+    }
+
+    public Path getBarrelRecipesDir() {
+        return getAssetsDomainDir().resolve("recipes").resolve("barrel");
+    }
+
+    public Path getCookingRecipesDir() {
+        return getAssetsDomainDir().resolve("recipes").resolve("cooking");
+    }
+
+    public Path getPatchesDir() {
+        return getAssetsDomainDir().resolve("patches");
+    }
+
+    public Path getEntitiesDir() {
+        return getAssetsDomainDir().resolve("entities");
+    }
+
+    public Path getDepositsDir() {
+        return getAssetsDomainDir().resolve("worldgen").resolve("deposits");
+    }
+
+    public Path getBlockPatchesDir() {
+        return getAssetsDomainDir().resolve("worldgen").resolve("blockpatches");
+    }
+
     public Path getLangDir() {
         return getAssetsDomainDir().resolve("lang");
     }
@@ -165,8 +205,52 @@ public class ModWorkspace {
         return listFilesWithExtension(getItemTypesDir(), ".json");
     }
 
+    public List<Path> listBlockTypes() {
+        return listFilesWithExtension(getBlockTypesDir(), ".json");
+    }
+
     public List<Path> listGridRecipes() {
         return listFilesWithExtension(getGridRecipesDir(), ".json");
+    }
+
+    public List<Path> listKnappingRecipes() {
+        return listFilesWithExtension(getKnappingRecipesDir(), ".json");
+    }
+
+    public List<Path> listSmithingRecipes() {
+        return listFilesWithExtension(getSmithingRecipesDir(), ".json");
+    }
+
+    public List<Path> listClayformingRecipes() {
+        return listFilesWithExtension(getClayformingRecipesDir(), ".json");
+    }
+
+    public List<Path> listAlloyRecipes() {
+        return listFilesWithExtension(getAlloyRecipesDir(), ".json");
+    }
+
+    public List<Path> listBarrelRecipes() {
+        return listFilesWithExtension(getBarrelRecipesDir(), ".json");
+    }
+
+    public List<Path> listCookingRecipes() {
+        return listFilesWithExtension(getCookingRecipesDir(), ".json");
+    }
+
+    public List<Path> listPatches() {
+        return listFilesWithExtension(getPatchesDir(), ".json");
+    }
+
+    public List<Path> listEntities() {
+        return listFilesWithExtension(getEntitiesDir(), ".json");
+    }
+
+    public List<Path> listDeposits() {
+        return listFilesWithExtension(getDepositsDir(), ".json");
+    }
+
+    public List<Path> listBlockPatches() {
+        return listFilesWithExtension(getBlockPatchesDir(), ".json");
     }
 
     private List<Path> listFilesWithExtension(Path baseDir, String ext) {

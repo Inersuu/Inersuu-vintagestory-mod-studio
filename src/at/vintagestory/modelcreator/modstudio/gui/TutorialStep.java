@@ -14,8 +14,20 @@ public record TutorialStep(
         String titleRu,
         String titleEn,
         String textRu,
-        String textEn
+        String textEn,
+        Runnable beforeShow
 ) {
+    public TutorialStep(
+            int tabIndex,
+            Supplier<JComponent> targetSupplier,
+            String titleRu,
+            String titleEn,
+            String textRu,
+            String textEn
+    ) {
+        this(tabIndex, targetSupplier, titleRu, titleEn, textRu, textEn, null);
+    }
+
     public String title() {
         return I18n.pick(titleRu, titleEn);
     }
@@ -26,5 +38,11 @@ public record TutorialStep(
 
     public JComponent resolveTarget() {
         return targetSupplier != null ? targetSupplier.get() : null;
+    }
+
+    public void runBeforeShow() {
+        if (beforeShow != null) {
+            beforeShow.run();
+        }
     }
 }

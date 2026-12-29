@@ -42,7 +42,17 @@ public class Item3DPreviewPanel extends JPanel {
         }
     }
 
-    private record ProjectedQuad(int[] xs, int[] ys, double avgZ, Color fill, Color stroke) {}
+    private record ProjectedQuad(
+            double[] xs,
+            double[] ys,
+            double[] us,
+            double[] vs,
+            double avgZ,
+            float shade,
+            BufferedImage texture,
+            Color fill,
+            Color stroke
+    ) {}
 
     // 6 faces of a unit cuboid [0..w, 0..h, 0..d] matching VS face indices:
     // 0:North(-Z), 1:East(+X), 2:South(+Z), 3:West(-X), 4:Up(+Y), 5:Down(-Y)
@@ -71,6 +81,7 @@ public class Item3DPreviewPanel extends JPanel {
     private int lastMouseY;
 
     private final Map<String, Color> textureColorCache = new HashMap<>();
+    private final Map<String, BufferedImage> textureImageCache = new HashMap<>();
     private final JLabel headerLabel = new JLabel();
     private final ViewportCanvas viewportCanvas = new ViewportCanvas();
 
@@ -128,11 +139,49 @@ public class Item3DPreviewPanel extends JPanel {
         add(footerHint, BorderLayout.SOUTH);
     }
 
+    public void clearTextureCache() {
+        textureColorCache.clear();
+        textureImageCache.clear();
+    }
+
     public void refreshPreview() {
         TransformPreviewState st = ModStudioContext.getTransformPreview();
         String slot = st.isEnabled() ? st.getActiveSlot() : I18n.pick("Модель", "Model");
         headerLabel.setText(I18n.pick("3D-предпросмотр: ", "3D Preview: ") + slot);
         viewportCanvas.repaint();
+    }
+
+    private BufferedImage loadTextureImage(Face face) {
+        if (face == null) return null;
+        TextureEntry entry = face.getTextureEntry();
+        if (entry == null || entry.getFilePath() == null || entry.getFilePath().isBlank()) {
+            return null;
+        }
+        String path = entry.getFilePath();
+        if (textureImageCache.containsKey(path)) {
+            return textureImageCache.get(path);
+        }
+        BufferedImage loaded = null;
+        try {
+            File f = new File(path);
+            if (f.isFile()) {
+                BufferedImage raw = ImageIO.read(f);
+                if (raw != null) {
+                    if (raw.getType() == BufferedImage.TYPE_INT_ARGB) {
+                        loaded = raw;
+                    } else {
+                        BufferedImage converted = new BufferedImage(raw.getWidth(), raw.getHeight(), BufferedImage.TYPE_INT_ARGB);
+                        Graphics2D cg = converted.createGraphics();
+                        cg.drawImage(raw, 0, 0, null);
+                        cg.dispose();
+                        loaded = converted;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        textureImageCache.put(path, loaded);
+        return loaded;
     }
 
     private Color sampleTextureColor(Face face, int sideIdx) {
@@ -170,6 +219,8 @@ public class Item3DPreviewPanel extends JPanel {
     }
 
     private final class ViewportCanvas extends JPanel {
+        private BufferedImage framebuffer;
+
         ViewportCanvas() {
             setOpaque(true);
             setBackground(new Color(0x1B, 0x18, 0x15));
@@ -248,22 +299,62 @@ public class Item3DPreviewPanel extends JPanel {
             int[] cubeCount = {0};
 
             for (Element root : proj.rootElements) {
-                collectElementQuads(root, new double[0], activeTransform, cx, cy, focal, quads, cubeCount);
+                collectElementQuads(root, proj, activeTransform, cx, cy, focal, quads, cubeCount);
             }
 
             // Painter's algorithm: draw farthest faces first
             quads.sort(Comparator.comparingDouble(ProjectedQuad::avgZ).reversed());
-            for (ProjectedQuad q : quads) {
-                Path2D poly = new Path2D.Double();
-                poly.moveTo(q.xs()[0], q.ys()[0]);
-                for (int i = 1; i < 4; i++) poly.lineTo(q.xs()[i], q.ys()[i]);
-                poly.closePath();
 
-                g2.setColor(q.fill());
-                g2.fill(poly);
-                g2.setColor(q.stroke());
-                g2.setStroke(new BasicStroke(0.75f));
-                g2.draw(poly);
+            boolean anyTextured = false;
+            for (ProjectedQuad q : quads) {
+                if (q.texture() != null) {
+                    anyTextured = true;
+                    break;
+                }
+            }
+
+            if (anyTextured) {
+                if (framebuffer == null || framebuffer.getWidth() != w || framebuffer.getHeight() != h) {
+                    framebuffer = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+                }
+                Graphics2D fbg = framebuffer.createGraphics();
+                fbg.setComposite(AlphaComposite.Clear);
+                fbg.fillRect(0, 0, w, h);
+                fbg.setComposite(AlphaComposite.SrcOver);
+                fbg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
+
+                for (ProjectedQuad q : quads) {
+                    if (q.texture() != null) {
+                        TexturedQuadRasterizer.drawTexturedQuad(
+                                framebuffer, q.xs(), q.ys(), q.us(), q.vs(), q.texture(), q.shade()
+                        );
+                    } else {
+                        Path2D poly = new Path2D.Double();
+                        poly.moveTo(q.xs()[0], q.ys()[0]);
+                        for (int i = 1; i < 4; i++) poly.lineTo(q.xs()[i], q.ys()[i]);
+                        poly.closePath();
+                        fbg.setColor(q.fill());
+                        fbg.fill(poly);
+                        fbg.setColor(q.stroke());
+                        fbg.setStroke(new BasicStroke(0.75f));
+                        fbg.draw(poly);
+                    }
+                }
+                fbg.dispose();
+                g2.drawImage(framebuffer, 0, 0, null);
+            } else {
+                for (ProjectedQuad q : quads) {
+                    Path2D poly = new Path2D.Double();
+                    poly.moveTo(q.xs()[0], q.ys()[0]);
+                    for (int i = 1; i < 4; i++) poly.lineTo(q.xs()[i], q.ys()[i]);
+                    poly.closePath();
+
+                    g2.setColor(q.fill());
+                    g2.fill(poly);
+                    g2.setColor(q.stroke());
+                    g2.setStroke(new BasicStroke(0.75f));
+                    g2.draw(poly);
+                }
             }
 
             // Corner telemetry
@@ -277,7 +368,7 @@ public class Item3DPreviewPanel extends JPanel {
 
         private void collectElementQuads(
                 Element elem,
-                double[] ignored,
+                Project proj,
                 TransformSpec transformSpec,
                 double cx,
                 double cy,
@@ -320,7 +411,8 @@ public class Item3DPreviewPanel extends JPanel {
             Vec3 lightDir = new Vec3(0.45, 0.8, 0.55).normalize();
             Face[] faces = elem.getAllFaces();
             for (int f = 0; f < 6; f++) {
-                if (faces != null && f < faces.length && faces[f] != null && !faces[f].isEnabled()) {
+                Face face = (faces != null && f < faces.length) ? faces[f] : null;
+                if (face != null && !face.isEnabled()) {
                     continue;
                 }
                 int[] idx = FACE_CORNERS[f];
@@ -336,11 +428,54 @@ public class Item3DPreviewPanel extends JPanel {
                 Vec3 e2 = worldPts[idx[2]].sub(worldPts[idx[0]]);
                 Vec3 normal = e1.cross(e2).normalize();
                 double ndl = Math.abs(normal.dot(lightDir));
-                double shade = 0.48 + 0.52 * ndl;
+                double shade = 0.52 + 0.48 * ndl;
 
-                Color base = (faces != null && f < faces.length && faces[f] != null)
-                        ? sampleTextureColor(faces[f], f)
-                        : FALLBACK_FACE_PALETTE[f];
+                BufferedImage texImg = loadTextureImage(face);
+                double[] us = null;
+                double[] vs = null;
+                if (texImg != null && face != null) {
+                    double texW = proj != null && proj.TextureWidth > 0 ? proj.TextureWidth : 16.0;
+                    double texH = proj != null && proj.TextureHeight > 0 ? proj.TextureHeight : 16.0;
+                    TextureEntry te = face.getTextureEntry();
+                    if (proj != null && te != null && proj.TextureSizes != null) {
+                        int[] szArr = proj.TextureSizes.get(te.code);
+                        if (szArr != null && szArr.length >= 2 && szArr[0] > 0 && szArr[1] > 0) {
+                            texW = szArr[0];
+                            texH = szArr[1];
+                        }
+                    }
+                    double u0 = face.textureU / texW;
+                    double v0t = face.textureV / texH;
+                    double u1 = face.textureUEnd / texW;
+                    double v1t = face.textureVEnd / texH;
+
+                    double[] rawU;
+                    double[] rawV;
+                    if (f == 4) { // Up
+                        rawU = new double[]{u0, u1, u1, u0};
+                        rawV = new double[]{v0t, v0t, v1t, v1t};
+                    } else if (f == 5) { // Down
+                        rawU = new double[]{u1, u0, u0, u1};
+                        rawV = new double[]{v1t, v1t, v0t, v0t};
+                    } else { // Side faces (bottom-0, bottom-1, top-2, top-3)
+                        rawU = new double[]{u1, u0, u0, u1};
+                        rawV = new double[]{v1t, v1t, v0t, v0t};
+                    }
+
+                    int rot = Math.floorMod(face.rotation, 4);
+                    us = new double[4];
+                    vs = new double[4];
+                    for (int k = 0; k < 4; k++) {
+                        int src = (k + rot) & 3;
+                        us[k] = rawU[src];
+                        vs[k] = rawV[src];
+                    }
+                }
+
+                // Avoid a second ImageIO.read() on EDT when the texture image is already loaded
+                Color base = (texImg != null)
+                        ? FALLBACK_FACE_PALETTE[f]
+                        : ((face != null) ? sampleTextureColor(face, f) : FALLBACK_FACE_PALETTE[f]);
 
                 Color shaded = new Color(
                         clampByte(base.getRed() * shade),
@@ -354,20 +489,20 @@ public class Item3DPreviewPanel extends JPanel {
                         170
                 );
 
-                int[] xs = new int[4];
-                int[] ys = new int[4];
+                double[] xs = new double[4];
+                double[] ys = new double[4];
                 Vec3[] camVerts = {v0, v1, v2, v3};
                 double zSum = 0;
                 for (int k = 0; k < 4; k++) {
-                    xs[k] = (int) Math.round(cx + (camVerts[k].x * focal) / camVerts[k].z);
-                    ys[k] = (int) Math.round(cy - (camVerts[k].y * focal) / camVerts[k].z);
+                    xs[k] = cx + (camVerts[k].x * focal) / camVerts[k].z;
+                    ys[k] = cy - (camVerts[k].y * focal) / camVerts[k].z;
                     zSum += camVerts[k].z;
                 }
-                out.add(new ProjectedQuad(xs, ys, zSum * 0.25, shaded, stroke));
+                out.add(new ProjectedQuad(xs, ys, us, vs, zSum * 0.25, (float) shade, texImg, shaded, stroke));
             }
 
             for (Element child : elem.ChildElements) {
-                collectElementQuads(child, ignored, transformSpec, cx, cy, focal, out, cubeCount);
+                collectElementQuads(child, proj, transformSpec, cx, cy, focal, out, cubeCount);
             }
         }
 

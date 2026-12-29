@@ -9,6 +9,7 @@ import at.vintagestory.modelcreator.modstudio.items.ModValidator;
 import at.vintagestory.modelcreator.modstudio.json.VsJson;
 import at.vintagestory.modelcreator.modstudio.project.ModExporter;
 import at.vintagestory.modelcreator.modstudio.project.ModWorkspace;
+import at.vintagestory.modelcreator.modstudio.recipes.VoxelRecipeDocument;
 import com.google.gson.JsonObject;
 
 import javax.swing.*;
@@ -20,8 +21,6 @@ import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.event.WindowAdapter;
-import java.awt.event.WindowEvent;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -52,6 +51,8 @@ public class ModStudioFrame extends JPanel {
 
     private JButton newModBtn;
     private JButton newItemBtn;
+    private JButton vanillaBtn;
+    private JButton previewToggleBtn;
     private JButton validateBtn;
     private JButton deployBtn;
     private JPanel leftBrowserPanel;
@@ -72,8 +73,15 @@ public class ModStudioFrame extends JPanel {
     private final ItemBehaviorsTab behaviorsTab;
     private final ItemLangTab langTab;
     private final GridRecipeTab recipeTab;
+    private final VoxelRecipeTab voxelRecipeTab;
     private final ModInfoTab modInfoTab;
     private final ProblemsTab problemsTab;
+    private final BlockEditorTab blockEditorTab;
+    private final SpecialRecipesTab specialRecipesTab;
+    private final PatchEditorTab patchEditorTab;
+    private final TextureStudioTab textureStudioTab;
+    private final EntitiesWorldgenTab entitiesWorldgenTab;
+    private final CSharpStudioTab csharpStudioTab;
     private final TutorialOverlayPanel tutorialPanel;
 
     private final JTextArea liveJsonArea = new JTextArea();
@@ -180,9 +188,28 @@ public class ModStudioFrame extends JPanel {
         langTab = new ItemLangTab(ModStudioContext::getActiveWorkspace);
         recipeTab = new GridRecipeTab(ModStudioContext::getActiveWorkspace, () -> currentItem, this::refreshWorkspaceTree);
         recipeTab.setOnExternalAssetPicked(this::handleExternalAssetPicked);
+        voxelRecipeTab = new VoxelRecipeTab(ModStudioContext::getActiveWorkspace, () -> currentItem, this::refreshWorkspaceTree);
+        voxelRecipeTab.setOnExternalAssetPicked(this::handleExternalAssetPicked);
         modInfoTab = new ModInfoTab(ModStudioContext::getActiveWorkspace, this::refreshWorkspaceTree);
         problemsTab = new ProblemsTab(this::runValidation);
         preview3DPanel = new Item3DPreviewPanel(() -> transformsTab.disablePreview());
+
+        blockEditorTab = new BlockEditorTab(ModStudioContext::getActiveWorkspace, this::refreshWorkspaceTree);
+        blockEditorTab.setOnExternalAssetPicked(this::handleExternalAssetPicked);
+        specialRecipesTab = new SpecialRecipesTab(ModStudioContext::getActiveWorkspace, this::refreshWorkspaceTree);
+        specialRecipesTab.setOnExternalAssetPicked(this::handleExternalAssetPicked);
+        patchEditorTab = new PatchEditorTab(ModStudioContext::getActiveWorkspace, this::refreshWorkspaceTree);
+        patchEditorTab.setOnExternalAssetPicked(this::handleExternalAssetPicked);
+        textureStudioTab = new TextureStudioTab(ModStudioContext::getActiveWorkspace, () -> {
+            if (preview3DPanel != null) {
+                preview3DPanel.clearTextureCache();
+                preview3DPanel.refreshPreview();
+            }
+            refreshWorkspaceTree();
+        });
+        entitiesWorldgenTab = new EntitiesWorldgenTab(ModStudioContext::getActiveWorkspace, this::refreshWorkspaceTree);
+        entitiesWorldgenTab.setOnExternalAssetPicked(this::handleExternalAssetPicked);
+        csharpStudioTab = new CSharpStudioTab(ModStudioContext::getActiveWorkspace, this::refreshWorkspaceTree);
 
         add(buildToolbar(), BorderLayout.NORTH);
         add(buildMainSplit(), BorderLayout.CENTER);
@@ -212,6 +239,16 @@ public class ModStudioFrame extends JPanel {
         return tutorialPanel;
     }
 
+    public int getTabCount() {
+        return tabs.getTabCount();
+    }
+
+    public void selectTab(int tabIndex) {
+        if (tabIndex >= 0 && tabIndex < tabs.getTabCount()) {
+            tabs.setSelectedIndex(tabIndex);
+        }
+    }
+
     public void onDeactivated() {
         tutorialPanel.stopAndClose();
     }
@@ -225,20 +262,27 @@ public class ModStudioFrame extends JPanel {
         }
     }
 
-    private List<TutorialStep> buildTutorialSteps() {
+    public List<TutorialStep> buildTutorialSteps() {
         return List.of(
+                // === Toolbar & Workspace ===
                 new TutorialStep(-1, () -> newModBtn,
                         "Новый мод / Открыть мод", "New / Open Mod",
                         "Начните отсюда: создайте чистую структуру мода (modinfo.json и папки assets) или откройте существующую папку мода.",
                         "Start here: create a clean mod scaffold (modinfo.json + assets) or open an existing mod folder."),
                 new TutorialStep(-1, () -> leftBrowserPanel,
                         "Файлы мода", "Mod Workspace Tree",
-                        "Здесь собраны все файлы мода. Двойной клик по предмету или рецепту откроет его здесь, а по 3D-модели — сразу загрузит её в 3D-вьюпорт.",
-                        "All mod assets live here. Double-click an item or recipe to edit it, or double-click a 3D shape to load it into the 3D viewport."),
+                        "Здесь собраны все файлы мода. Двойной клик по предмету, блоку или рецепту откроет его здесь, а по 3D-модели — сразу загрузит её в 3D-вьюпорт.",
+                        "All mod assets live here. Double-click an item, block, or recipe to edit it, or double-click a 3D shape to load it into the 3D viewport."),
                 new TutorialStep(-1, () -> newItemBtn,
                         "+ Предмет (пресеты)", "+ New Item (Presets)",
                         "Создаёт кастомный предмет по готовому шаблону: руда/слиток, инструмент, оружие, еда, посуда, одежда или пустая заготовка.",
                         "Creates a custom item from ready-made templates: ore/ingot, tool, weapon, food, pottery, wearable, or blank."),
+                new TutorialStep(-1, () -> previewToggleBtn,
+                        "3D-панель предпросмотра", "3D Preview Dock",
+                        "Открывает или скрывает встроенную правую 3D-панель предпросмотра модели и текстур прямо рядом с редакторами параметров.",
+                        "Toggles the docked right-side 3D model & texture preview panel right next to your editors."),
+
+                // === Tab 0: Item General ===
                 new TutorialStep(0, generalTab::getCodeComponent,
                         "code — Код предмета", "code — Item Code",
                         "Уникальный системный ID предмета в нижнем регистре (например, bronze_pan). По нему предмет ищут рецепты и локализация.",
@@ -263,6 +307,8 @@ public class ModStudioFrame extends JPanel {
                         "variantgroups — Варианты", "variantgroups — Variants",
                         "Автоматически множит предмет по материалам или состояниям (например, metal: copper, iron → code-copper и code-iron).",
                         "Expands one item definition into multiple variants (e.g. metal: copper, iron -> code-copper and code-iron)."),
+
+                // === Tab 1: Item Visuals ===
                 new TutorialStep(1, visualsTab::getShapeComponent,
                         "shape — 3D-модель предмета", "shape — 3D Model Link",
                         "Укажите путь к модели без .json. Кнопками ниже можно открыть модель в 3D-окне или сохранить текущую сцену прямо в мод.",
@@ -271,6 +317,8 @@ public class ModStudioFrame extends JPanel {
                         "textures — Текстуры", "textures — Texture Map",
                         "Связывает коды текстур модели с PNG-файлами. Кнопка «Подтянуть из 3D-модели» заполнит таблицу автоматически.",
                         "Maps model texture codes to PNG files. Click 'Pull from 3D Model' to import them automatically."),
+
+                // === Tab 2: Item Transforms ===
                 new TutorialStep(2, transformsTab::getSlotComponent,
                         "Слот трансформа", "Transform Slot",
                         "Выберите, где настраиваете отображение: иконка в инвентаре (guiTransform), вид от 1-го/3-го лица или на земле (groundTransform).",
@@ -283,6 +331,8 @@ public class ModStudioFrame extends JPanel {
                         "Translation / Rotation / Origin / Scale", "Transform Coordinates",
                         "Точные смещения (в долях блока), углы поворота, центр вращения и масштаб модели для выбранного слота.",
                         "Fine-tune translation (block units), rotation degrees, pivot origin, and scale for the active slot."),
+
+                // === Tab 3: Combat & Tools ===
                 new TutorialStep(3, combatTab::getToolComponent,
                         "tool и tooltier", "tool & tooltier",
                         "Назначает роль инструмента (кирка, мотыга, нож, копьё...) и его тир добычи (0 — камень, 2 — медь, 3 — бронза, 4 — железо, 5 — сталь).",
@@ -295,6 +345,8 @@ public class ModStudioFrame extends JPanel {
                         "miningspeed — Скорость добычи", "miningspeed — Mining Speed",
                         "Множители скорости разрушения блоков по материалам (wood, stone, soil, ore, plant и другим).",
                         "Block-breaking speed multipliers per material (wood, stone, soil, ore, plant, etc.)."),
+
+                // === Tab 4: Survival ===
                 new TutorialStep(4, survivalTab::getNutritionComponent,
                         "nutritionProps — Питательность", "nutritionProps — Nutrition",
                         "Делает предмет съедобным: задаёт сытость, категорию еды (белок, овощи, злаки...), бонус к здоровью и опьянение.",
@@ -307,6 +359,8 @@ public class ModStudioFrame extends JPanel {
                         "combustibleProps — Печь и температура", "combustibleProps — Smelting & Cooking",
                         "Параметры топлива (температура и время горения) либо готовки/плавки/обжига с указанием готового предмета.",
                         "Fuel temperature & burn time, or cooking/smelting/firing temperature with output stack."),
+
+                // === Tab 5: Behaviors & Attributes ===
                 new TutorialStep(5, behaviorsTab::getBehaviorsComponent,
                         "behaviors — Поведения", "behaviors — Behaviors",
                         "Подключает готовые механики вроде GroundStorable, чтобы предмет можно было красиво ставить на землю или столы.",
@@ -315,22 +369,170 @@ public class ModStudioFrame extends JPanel {
                         "attributes — Флаги и кастомный JSON", "attributes — Flags & Custom JSON",
                         "Быстрые галочки полок/витрин/стоек + редактор произвольного JSON для любых своих параметров мода.",
                         "Quick shelf/display/rack toggles plus a full JSON editor for any custom attributes your mod needs."),
+
+                // === Tab 6: Localization ===
                 new TutorialStep(6, langTab::getLangTableComponent,
                         "Локализация RU / EN", "Localization RU / EN",
                         "Таблица сама собирает все ключи item- и itemdesc- (включая варианты) и сохраняет сразу в lang/en.json и lang/ru.json.",
                         "Automatically lists all item- and itemdesc- keys (including variants) and saves straight to en.json and ru.json."),
+
+                // === Tab 7: Grid Recipe ===
                 new TutorialStep(7, recipeTab::getGridComponent,
                         "Сетка крафта 3×3", "3×3 Crafting Grid",
                         "Впишите коды ингредиентов в ячейки (для блоков добавьте префикс block:) — паттерн и JSON рецепта соберутся автоматически.",
                         "Type ingredient codes into slots (prefix block: for blocks) — pattern, dimensions, and JSON build automatically."),
-                new TutorialStep(8, () -> liveJsonArea,
+
+                // === Tab 8: Voxel Recipes (Knapping / Smithing / Clayforming) ===
+                new TutorialStep(8, voxelRecipeTab::getModeControlsComponent,
+                        "Тип воксельного рецепта и файл", "Voxel Recipe Mode & File",
+                        "Переключайте режим (Отколка камня 10×10, Ковка на наковальне, Лепка из глины), задавайте имя файла и сохраняйте рецепт.",
+                        "Switch between Knapping (10×10 stone), Smithing (anvil), and Clayforming (layered clay), set the file name, and save."),
+                new TutorialStep(8, voxelRecipeTab::getCanvasComponent,
+                        "Воксельный холст и слои", "Voxel Canvas & Layers",
+                        "Рисуйте мышкой (ЛКМ ставит #, ПКМ стирает _), переключайте и дублируйте слои, включайте силуэт пред. слоя и зеркало X!",
+                        "Paint voxels with mouse (LMB places #, RMB erases _), switch/duplicate layers, toggle onion-skinning, and mirror X!"),
+                new TutorialStep(8, voxelRecipeTab::getIngredientOutputComponent,
+                        "Ингредиент и выход воксельного рецепта", "Voxel Ingredient & Output",
+                        "Укажите входной материал (например, слиток или глину), допустимые варианты (allowedVariants) и готовый предмет (output).",
+                        "Configure the input material (ingot, stone, or clay), allowedVariants, and the resulting output item & stack size."),
+
+                // === Tab 9: Live JSON ===
+                new TutorialStep(9, () -> liveJsonArea,
                         "Живой JSON (без потерь)", "Live Lossless JSON",
                         "Здесь виден итоговый JSON предмета. Можно править его руками — комментарии, *ByType и кастомные ключи сохранятся.",
                         "Live formatted item JSON. Edit by hand anytime — comments, *ByType overrides, and custom keys are preserved."),
-                new TutorialStep(9, modInfoTab::getGamePathComponent,
+
+                // === Tab 10: Mod Info ===
+                new TutorialStep(10, modInfoTab::getModInfoComponent,
+                        "Метаданные modinfo.json", "modinfo.json Metadata",
+                        "Задайте modid, название, тип мода (content/code/theme), версию, авторов и описание для менеджера модов Vintage Story.",
+                        "Edit modid, display name, mod type (content/code/theme), version, authors, and description for Vintage Story's mod manager."),
+                new TutorialStep(10, modInfoTab::getDependenciesComponent,
+                        "Зависимости модов (dependencies)", "Mod Dependencies",
+                        "Управляйте зависимостями в modinfo.json: добавляйте вручную или выбирайте из установленных модов (при автодополнении они добавляются сами).",
+                        "Manage modinfo.json dependencies: add manually or pick from installed mods (external assets picked via autocomplete are added automatically)."),
+                new TutorialStep(10, modInfoTab::getGamePathComponent,
                         "Путь к игре Vintage Story", "Vintage Story Game Path",
-                        "Укажите папку с установленной игрой — и студия сможет автоматически находить ванильные текстуры и модели.",
-                        "Point to your Vintage Story install folder so Mod Studio can resolve vanilla textures and shapes automatically."),
+                        "Укажите папку с установленной игрой — и студия сможет автоматически находить ванильные текстуры, модели и библиотеки C#.",
+                        "Point to your Vintage Story install folder so Mod Studio can resolve vanilla textures, shapes, and C# assemblies automatically."),
+
+                // === Tab 11: Problems ===
+                new TutorialStep(11, problemsTab::getProblemsTableComponent,
+                        "Вкладка «Проблемы» (Валидация)", "Problems Tab (Validation)",
+                        "Показывает все ошибки (ERROR), предупреждения (WARNING) и подсказки по битым ссылкам, JSON-патчам, сущностям и переводам.",
+                        "Lists all workspace ERROR, WARNING, and INFO diagnostics across broken asset refs, JSON patches, entities, and missing translations."),
+
+                // === Toolbar: Vanilla Browser ===
+                new TutorialStep(-1, () -> vanillaBtn,
+                        "Браузер ванильных ассетов", "Vanilla Assets Browser",
+                        "Ищите любые предметы, блоки, текстуры и рецепты из самой игры Vintage Story, копируйте их в свой мод или создавайте JSON-патч в 1 клик.",
+                        "Search vanilla Vintage Story assets, copy them into your mod, or generate a JSON patch in 1 click."),
+
+                // === Tab 12: Block Editor ===
+                new TutorialStep(12, blockEditorTab::getPresetBarComponent,
+                        "Пресеты и сохранение блока", "Block Presets & Save",
+                        "Создавайте новый блок из шаблона (камень, руда, фонарь, растение, кастомная 3D-форма) и сохраняйте его в assets/<modid>/blocktypes/.",
+                        "Create a new block from presets (stone, ore, lamp, plant, custom 3D shape) and save directly to assets/<modid>/blocktypes/."),
+                new TutorialStep(12, blockEditorTab::getCorePropertiesComponent,
+                        "Свойства блока и свечение (lightHsv)", "Core Block Props & lightHsv",
+                        "Настройте code, class, drawtype, материал, прочность (resistance), уровень кирки (requiredMiningTier), поглощение света и свечение lightHsv.",
+                        "Configure code, class, drawtype, blockmaterial, resistance, requiredMiningTier, lightAbsorption, and HSV light emission (lightHsv)."),
+                new TutorialStep(12, blockEditorTab::getVisualsAndDropsComponent,
+                        "Форма, текстуры, дропы и звуки блока", "Block Shape, Textures, Drops & Sounds",
+                        "Привяжите 3D-форму (shape), текстуры граней, таблицу выпадения (drops с автодополнением) и звуки установки/ходьбы/разрушения.",
+                        "Assign 3D shape, face textures, block drops (with live autocomplete), and place/walk/break/hit sounds."),
+                new TutorialStep(12, blockEditorTab::getJsonPreviewComponent,
+                        "Живой JSON блока", "Live Block JSON",
+                        "Мгновенный предпросмотр итогового JSON файла блока с кнопками «Форматировать» и «Применить JSON» для ручной доработки.",
+                        "Live formatted blocktype JSON preview with Format and Apply JSON buttons for direct hand editing."),
+
+                // === Tab 13: Special Recipes (Alloy / Barrel / Cooking) ===
+                new TutorialStep(13, specialRecipesTab::getAlloyIngredientsComponent,
+                        "Сплавы: металлы и пропорции (min/maxRatio)", "Alloy: Metals & Ratios",
+                        "Задайте ингредиенты сплава в тигле и допустимые доли (minRatio / maxRatio от 0 до 1). Сумма долей проверяется автоматически!",
+                        "Define crucible alloy ingredients and ratio bounds (minRatio / maxRatio 0..1) with automatic ratio-sum validation!",
+                        specialRecipesTab::selectAlloySubTab),
+                new TutorialStep(13, specialRecipesTab::getAlloyOutputComponent,
+                        "Сплавы: готовый слиток (output)", "Alloy: Output Metal",
+                        "Укажите итоговый сплав (например, game:ingot-tinbronze или свой металл) и количество (stackSize) на выходе из тигля.",
+                        "Select the resulting alloy item (e.g. game:ingot-tinbronze or your custom metal) and output stackSize.",
+                        specialRecipesTab::selectAlloySubTab),
+                new TutorialStep(13, specialRecipesTab::getBarrelControlsComponent,
+                        "Бочка: запечатывание, литры и выход", "Barrel: Seal Hours, Litres & Output",
+                        "Настройте время запечатывания (sealHours, 0 = мгновенно), твёрдые и жидкие ингредиенты (litres / quantity) и результат рецепта бочки.",
+                        "Configure sealHours (0 = instant), solid or liquid ingredients (litres vs quantity), and barrel recipe output.",
+                        specialRecipesTab::selectBarrelSubTab),
+                new TutorialStep(13, specialRecipesTab::getCookingControlsComponent,
+                        "Котелок: свежесть, слоты и validStacks", "Cooking Pot: Perishable, Slots & validStacks",
+                        "Настройте срок годности блюда (perishableProps), опциональный cooksInto, слоты ингредиентов (min/max) и список допустимых стеков validStacks.",
+                        "Configure perishableProps, optional cooksInto output, ingredient slots (min/max quantities), and allowed validStacks.",
+                        specialRecipesTab::selectCookingSubTab),
+
+                // === Tab 14: JSON Patches ===
+                new TutorialStep(14, patchEditorTab::getTemplatesBarComponent,
+                        "JSON-патчи: файл и быстрые шаблоны", "JSON Patches: File & Templates",
+                        "Задайте имя файла патча и добавляйте готовые шаблоны (изменить maxstacksize, добавить дроп, сытость, поведение или отключить рецепт).",
+                        "Name your patch file and insert common Vintage Story patch templates (maxstacksize, block drop, nutrition, behavior, disable recipe)."),
+                new TutorialStep(14, patchEditorTab::getOperationsTableComponent,
+                        "Таблица операций патча", "Patch Operations Table",
+                        "Один файл патча может содержать десятки операций. Добавляйте, дублируйте, удаляйте и меняйте порядок операций кнопками ▲ / ▼.",
+                        "A single patch file can hold many operations. Add, duplicate, remove, and reorder entries with the ▲ / ▼ controls."),
+                new TutorialStep(14, patchEditorTab::getOperationEditorComponent,
+                        "Редактор операции (op, file, path, value)", "Operation Editor (op, file, path, value)",
+                        "Настройте тип операции (replace/add/remove/addmerge), сторону (side), целевой файл, JSON Pointer путь и JSON-значение (value).",
+                        "Edit operation type (replace/add/remove/addmerge), side, target asset file, JSON Pointer path, condition, and JSON value."),
+
+                // === Tab 15: Texture Studio ===
+                new TutorialStep(15, textureStudioTab::getTextureListComponent,
+                        "Список текстур мода (.png)", "Mod Textures List (.png)",
+                        "Открывайте любые PNG текстуры мода, создавайте чистые холсты (16×16, 32×32, 64×64) или импортируйте готовые PNG из файла.",
+                        "Browse mod PNG textures, create blank 16×16 / 32×32 / 64×64 canvases, or import external PNG files into your mod."),
+                new TutorialStep(15, textureStudioTab::getPixelCanvasComponent,
+                        "Пиксель-арт холст, инструменты и палитра", "Pixel-Art Canvas, Tools & Palette",
+                        "Рисуйте карандашом, ластиком, пипеткой (ПКМ) и заливкой с зумом, сеткой, 30 шагами Undo (Ctrl+Z) и палитрой материалов Vintage Story.",
+                        "Paint with Pencil, Eraser, Eyedropper (RMB), and Flood Fill with zoom, pixel grid, 30-step Undo (Ctrl+Z), and VS material swatches."),
+                new TutorialStep(15, textureStudioTab::getToolsAndRecolorComponent,
+                        "HSB-перекраска и сохранение PNG", "HSB Recolor & Save PNG",
+                        "Мгновенно перекрашивайте текстуру ползунками Тон / Насыщенность / Яркость, закрепляйте «Применить HSB» и сохраняйте PNG с обновлением 3D-превью!",
+                        "Recolor textures live with Hue/Saturation/Brightness sliders, commit with Apply HSB, and save PNG with instant 3D preview refresh!"),
+
+                // === Tab 16: Entities & Worldgen ===
+                new TutorialStep(16, entitiesWorldgenTab::getEntityCoreComponent,
+                        "Сущности: параметры, хитбокс и здоровье", "Entities: Core, Hitbox & Health",
+                        "Задайте code, class (EntityAgent/EntityHumanoid), вес, здоровье (maxHealth), хитбокс (hitboxSize), высоту глаз и 3D-форму существа.",
+                        "Configure entity code, class (EntityAgent/EntityHumanoid), weight, maxHealth, hitboxSize, eyeHeight, renderer, and 3D shape.",
+                        entitiesWorldgenTab::selectEntitiesSubTab),
+                new TutorialStep(16, entitiesWorldgenTab::getEntityDropsSoundsComponent,
+                        "Сущности: текстуры, добыча и звуки", "Entities: Textures, Drops & Sounds",
+                        "Настройте текстуры существа (client.textures), добычу при разделке (harvestable.drops с автодополнением) и звуки hurt/death/idle.",
+                        "Edit entity client.textures, harvestable.drops (with live autocomplete), and hurt/death/idle sound paths.",
+                        entitiesWorldgenTab::selectEntitiesSubTab),
+                new TutorialStep(16, entitiesWorldgenTab::getDepositEditorComponent,
+                        "Генерация руд (worldgen/deposits)", "Ore Deposits (worldgen/deposits)",
+                        "Настройте генератор жилы, частоту (triesPerChunk), породу/руду/поверхностные самородки и распределение (radius, yPosRel, thickness).",
+                        "Configure ore deposit generator, triesPerChunk, host/ore/surface blocks, and NatFloat distributions (radius, yPosRel, thickness).",
+                        entitiesWorldgenTab::selectWorldgenDepositMode),
+                new TutorialStep(16, entitiesWorldgenTab::getBlockPatchEditorComponent,
+                        "Патчи растений и блоков (blockpatches)", "Block Patches (worldgen/blockpatches)",
+                        "Задайте размещение (placement), шанс и размер группы, климатические фильтры (minTemp/maxTemp, minRain/maxRain, лес) и коды блоков.",
+                        "Configure placement, chance & quantity, climate filters (minTemp/maxTemp, minRain/maxRain, forest), and blockCodes.",
+                        entitiesWorldgenTab::selectWorldgenBlockPatchMode),
+
+                // === Tab 17: C# Code-Mod Studio ===
+                new TutorialStep(17, csharpStudioTab::getScaffoldToolbarComponent,
+                        "C# проект (.NET 10) и генератор классов", "C# Project (.NET 10) & Class Generator",
+                        "В 1 клик создайте .NET 10 .csproj под Vintage Story 1.22, генерируйте классы ModSystem / Item / Block / BlockEntity и укажите путь к игре.",
+                        "Scaffold a .NET 10 .csproj for Vintage Story 1.22 in 1 click, generate ModSystem/Item/Block/BlockEntity classes, and set the game path."),
+                new TutorialStep(17, csharpStudioTab::getCodeEditorComponent,
+                        "Файлы src/ и редактор кода C#", "src/ Files & C# Code Editor",
+                        "Переключайтесь между .csproj и .cs файлами слева и редактируйте C# код справа с быстрым сохранением по Ctrl+S.",
+                        "Switch between .csproj and .cs files on the left and edit C# source code on the right with Ctrl+S quick save."),
+                new TutorialStep(17, csharpStudioTab::getBuildDeployComponent,
+                        "Сборка dotnet build и консоль", "dotnet build & Live Build Console",
+                        "Кнопки «Собрать (dotnet build)» и «Собрать и в Mods игры» компилируют DLL в фоне с выводом лога и ошибок прямо в эту консоль.",
+                        "'Build (dotnet build)' and 'Build & Deploy to Mods' compile your DLL asynchronously and stream live build output to this console."),
+
+                // === Toolbar: Final Validate & Deploy ===
                 new TutorialStep(-1, () -> deployBtn,
                         "Проверка и экспорт в игру", "Validate & Deploy to Game",
                         "«Проверить мод» найдёт битые ссылки и ошибки, а «В Mods игры» или «Экспорт ZIP» сразу подготовят мод к запуску!",
@@ -350,7 +552,8 @@ public class ModStudioFrame extends JPanel {
         JButton exportZipBtn = new JButton(I18n.t("btn.exportZip"));
         deployBtn = new JButton(I18n.t("btn.deploy"));
         JButton refreshBtn = new JButton(I18n.t("btn.refresh"));
-        JButton previewToggleBtn = new JButton(I18n.pick("3D-панель", "3D Dock"));
+        vanillaBtn = new JButton(I18n.t("btn.vanilla"));
+        previewToggleBtn = new JButton(I18n.pick("3D-панель", "3D Dock"));
         JButton tutorialBtn = new JButton(I18n.t("btn.tutorial"));
         VsTheme.styleAccentButton(tutorialBtn);
 
@@ -368,6 +571,16 @@ public class ModStudioFrame extends JPanel {
             refreshWorkspaceTree();
             ModAssetCatalog.getInstance().refreshAsync();
         });
+        vanillaBtn.addActionListener(e -> VanillaBrowserDialog.showDialog(
+                this,
+                ModStudioContext.getActiveWorkspace(),
+                this::refreshWorkspaceTree,
+                targetAssetPath -> {
+                    patchEditorTab.createPatchForVanillaFile(targetAssetPath);
+                    tabs.setSelectedComponent(patchEditorTab);
+                    statusBar.setText(I18n.pick("Создан JSON-патч для: ", "Created JSON patch for: ") + targetAssetPath);
+                }
+        ));
         previewToggleBtn.addActionListener(e -> setRightPreviewVisible(!previewDockOpen));
         tutorialBtn.addActionListener(e -> {
             if (ModelCreator.Instance != null) {
@@ -393,6 +606,7 @@ public class ModStudioFrame extends JPanel {
         bar.add(deployBtn);
         bar.addSeparator();
         bar.add(refreshBtn);
+        bar.add(vanillaBtn);
         bar.add(previewToggleBtn);
         bar.addSeparator();
         bar.add(tutorialBtn);
@@ -424,7 +638,8 @@ public class ModStudioFrame extends JPanel {
         openSelectedBtn.addActionListener(e -> onTreeNodeActivated());
         leftBrowserPanel.add(openSelectedBtn, BorderLayout.SOUTH);
 
-        // Right: Studio Tabs
+        // Right: Studio Tabs (single scrollable row so tabs never stack into multi-row towers)
+        tabs.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
         tabs.addTab(I18n.t("tab.general"), generalTab);
         tabs.addTab(I18n.t("tab.visuals"), visualsTab);
         tabs.addTab(I18n.t("tab.transforms"), transformsTab);
@@ -433,9 +648,16 @@ public class ModStudioFrame extends JPanel {
         tabs.addTab(I18n.t("tab.behaviors"), behaviorsTab);
         tabs.addTab(I18n.t("tab.lang"), langTab);
         tabs.addTab(I18n.t("tab.recipe"), recipeTab);
+        tabs.addTab(I18n.t("tab.voxelRecipe"), voxelRecipeTab);
         tabs.addTab(I18n.t("tab.json"), buildLiveJsonTab());
         tabs.addTab(I18n.t("tab.modinfo"), modInfoTab);
         tabs.addTab(I18n.t("tab.problems"), problemsTab);
+        tabs.addTab(I18n.t("tab.blocks"), blockEditorTab);
+        tabs.addTab(I18n.t("tab.specialRecipes"), specialRecipesTab);
+        tabs.addTab(I18n.t("tab.patches"), patchEditorTab);
+        tabs.addTab(I18n.t("tab.textures"), textureStudioTab);
+        tabs.addTab(I18n.t("tab.worldgen"), entitiesWorldgenTab);
+        tabs.addTab(I18n.t("tab.csharp"), csharpStudioTab);
 
         tabs.addChangeListener(e -> {
             if (tabs.getSelectedComponent() == langTab) {
@@ -663,9 +885,43 @@ public class ModStudioFrame extends JPanel {
         }
 
         addCategory(treeRoot, "itemtypes", ws.listItemTypes(), ws.getItemTypesDir(), "item");
+        addCategory(treeRoot, "blocktypes", ws.listBlockTypes(), ws.getBlockTypesDir(), "block");
         addCategory(treeRoot, "shapes (3D)", ws.listShapes(), ws.getShapesDir(), "shape");
         addCategory(treeRoot, "textures", ws.listTextures(), ws.getTexturesDir(), "texture");
         addCategory(treeRoot, "recipes/grid", ws.listGridRecipes(), ws.getGridRecipesDir(), "recipe");
+        addCategory(treeRoot, "recipes/knapping", ws.listKnappingRecipes(), ws.getKnappingRecipesDir(), "knapping");
+        addCategory(treeRoot, "recipes/smithing", ws.listSmithingRecipes(), ws.getSmithingRecipesDir(), "smithing");
+        addCategory(treeRoot, "recipes/clayforming", ws.listClayformingRecipes(), ws.getClayformingRecipesDir(), "clayforming");
+        addCategory(treeRoot, "recipes/alloy", ws.listAlloyRecipes(), ws.getAlloyRecipesDir(), "alloy");
+        addCategory(treeRoot, "recipes/barrel", ws.listBarrelRecipes(), ws.getBarrelRecipesDir(), "barrel");
+        addCategory(treeRoot, "recipes/cooking", ws.listCookingRecipes(), ws.getCookingRecipesDir(), "cooking");
+        addCategory(treeRoot, "patches", ws.listPatches(), ws.getPatchesDir(), "patch");
+        addCategory(treeRoot, "entities", ws.listEntities(), ws.getEntitiesDir(), "entity");
+        addCategory(treeRoot, "worldgen/deposits", ws.listDeposits(), ws.getDepositsDir(), "deposit");
+        addCategory(treeRoot, "worldgen/blockpatches", ws.listBlockPatches(), ws.getBlockPatchesDir(), "blockpatch");
+
+        Path srcDir = ws.getRootDir().resolve("src");
+        if (Files.isDirectory(srcDir)) {
+            List<Path> csharpFiles = new java.util.ArrayList<>();
+            try (var stream = Files.walk(srcDir)) {
+                stream.filter(Files::isRegularFile)
+                        .filter(p -> {
+                            Path relPath = srcDir.relativize(p);
+                            for (int i = 0; i < relPath.getNameCount() - 1; i++) {
+                                String seg = relPath.getName(i).toString().toLowerCase();
+                                if ("bin".equals(seg) || "obj".equals(seg)) return false;
+                            }
+                            String rel = relPath.toString().replace('\\', '/').toLowerCase();
+                            return rel.endsWith(".cs") || rel.endsWith(".csproj");
+                        })
+                        .sorted()
+                        .forEach(csharpFiles::add);
+            } catch (Exception ignored) {
+            }
+            if (!csharpFiles.isEmpty()) {
+                addCategory(treeRoot, "src (C#)", csharpFiles, srcDir, "csharp");
+            }
+        }
 
         DefaultMutableTreeNode langNode = new DefaultMutableTreeNode("lang");
         for (String code : new String[]{"en", "ru"}) {
@@ -682,6 +938,8 @@ public class ModStudioFrame extends JPanel {
         }
         visualsTab.refreshWorkspaceChoices();
         modInfoTab.loadFromWorkspace();
+        textureStudioTab.refreshTextureList();
+        csharpStudioTab.refreshFiles();
     }
 
     private void addCategory(DefaultMutableTreeNode parent, String title, List<Path> files, Path baseDir, String kind) {
@@ -728,15 +986,77 @@ public class ModStudioFrame extends JPanel {
                 tabs.setSelectedComponent(recipeTab);
                 statusBar.setText(I18n.pick("Открыт рецепт: ", "Opened recipe: ") + asset.label());
             }
+            case "knapping" -> {
+                voxelRecipeTab.loadRecipeFile(asset.path(), VoxelRecipeDocument.Kind.KNAPPING);
+                tabs.setSelectedComponent(voxelRecipeTab);
+                statusBar.setText(I18n.pick("Открыт рецепт отколки: ", "Opened knapping recipe: ") + asset.label());
+            }
+            case "smithing" -> {
+                voxelRecipeTab.loadRecipeFile(asset.path(), VoxelRecipeDocument.Kind.SMITHING);
+                tabs.setSelectedComponent(voxelRecipeTab);
+                statusBar.setText(I18n.pick("Открыт рецепт ковки: ", "Opened smithing recipe: ") + asset.label());
+            }
+            case "clayforming" -> {
+                voxelRecipeTab.loadRecipeFile(asset.path(), VoxelRecipeDocument.Kind.CLAYFORMING);
+                tabs.setSelectedComponent(voxelRecipeTab);
+                statusBar.setText(I18n.pick("Открыт рецепт лепки: ", "Opened clayforming recipe: ") + asset.label());
+            }
+            case "block" -> {
+                blockEditorTab.openBlockFile(asset.path());
+                tabs.setSelectedComponent(blockEditorTab);
+                statusBar.setText(I18n.pick("Открыт блок: ", "Opened block: ") + asset.label());
+            }
+            case "alloy" -> {
+                specialRecipesTab.openAlloyFile(asset.path());
+                tabs.setSelectedComponent(specialRecipesTab);
+                statusBar.setText(I18n.pick("Открыт рецепт сплава: ", "Opened alloy recipe: ") + asset.label());
+            }
+            case "barrel" -> {
+                specialRecipesTab.openBarrelFile(asset.path());
+                tabs.setSelectedComponent(specialRecipesTab);
+                statusBar.setText(I18n.pick("Открыт рецепт бочки: ", "Opened barrel recipe: ") + asset.label());
+            }
+            case "cooking" -> {
+                specialRecipesTab.openCookingFile(asset.path());
+                tabs.setSelectedComponent(specialRecipesTab);
+                statusBar.setText(I18n.pick("Открыт рецепт котелка: ", "Opened cooking recipe: ") + asset.label());
+            }
+            case "patch" -> {
+                patchEditorTab.openPatchFile(asset.path());
+                tabs.setSelectedComponent(patchEditorTab);
+                statusBar.setText(I18n.pick("Открыт JSON-патч: ", "Opened JSON patch: ") + asset.label());
+            }
+            case "entity" -> {
+                entitiesWorldgenTab.openEntityFile(asset.path());
+                tabs.setSelectedComponent(entitiesWorldgenTab);
+                statusBar.setText(I18n.pick("Открыта сущность: ", "Opened entity: ") + asset.label());
+            }
+            case "deposit" -> {
+                entitiesWorldgenTab.openDepositFile(asset.path());
+                tabs.setSelectedComponent(entitiesWorldgenTab);
+                statusBar.setText(I18n.pick("Открыта рудная жила: ", "Opened ore deposit: ") + asset.label());
+            }
+            case "blockpatch" -> {
+                entitiesWorldgenTab.openBlockPatchFile(asset.path());
+                tabs.setSelectedComponent(entitiesWorldgenTab);
+                statusBar.setText(I18n.pick("Открыт патч блоков: ", "Opened blockpatch: ") + asset.label());
+            }
+            case "csharp" -> {
+                csharpStudioTab.openSourceFile(asset.path());
+                tabs.setSelectedComponent(csharpStudioTab);
+                statusBar.setText(I18n.pick("Открыт C# файл: ", "Opened C# file: ") + asset.label());
+            }
             case "lang" -> {
                 langTab.loadForItem(currentItem);
                 tabs.setSelectedComponent(langTab);
             }
             case "texture" -> {
+                textureStudioTab.openTextureFile(asset.path());
+                tabs.setSelectedComponent(textureStudioTab);
                 ModWorkspace ws = ModStudioContext.getActiveWorkspace();
                 String assetPath = ws != null ? ws.toAssetPath(asset.path(), ws.getTexturesDir(), ".png") : asset.label();
                 Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(assetPath), null);
-                statusBar.setText(I18n.pick("Путь текстуры скопирован в буфер: ", "Texture asset path copied: ") + assetPath);
+                statusBar.setText(I18n.pick("Текстура открыта в студии (путь скопирован): ", "Texture opened in Studio (path copied): ") + assetPath);
             }
         }
     }

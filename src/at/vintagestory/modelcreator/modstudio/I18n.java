@@ -36,6 +36,7 @@ public final class I18n {
             Map.entry("btn.exportZip", new String[]{"Экспорт ZIP", "Export ZIP"}),
             Map.entry("btn.deploy", new String[]{"В Mods игры", "Deploy to Mods"}),
             Map.entry("btn.refresh", new String[]{"Обновить", "Refresh"}),
+            Map.entry("btn.vanilla", new String[]{"Ваниль", "Vanilla"}),
             Map.entry("btn.tutorial", new String[]{"? Обучение", "? Tutorial"}),
             Map.entry("tab.general", new String[]{"Основное", "General"}),
             Map.entry("tab.visuals", new String[]{"Форма и текстуры", "Shape & Textures"}),
@@ -45,9 +46,16 @@ public final class I18n {
             Map.entry("tab.behaviors", new String[]{"Поведения и атрибуты", "Behaviors & Attributes"}),
             Map.entry("tab.lang", new String[]{"Локализация RU/EN", "Localization RU/EN"}),
             Map.entry("tab.recipe", new String[]{"Рецепт (Grid)", "Grid Recipe"}),
+            Map.entry("tab.voxelRecipe", new String[]{"Отколка / Ковка / Глина", "Knapping / Smithing / Clay"}),
             Map.entry("tab.json", new String[]{"JSON (живой)", "Live JSON"}),
             Map.entry("tab.modinfo", new String[]{"О моде (modinfo)", "Mod Info"}),
-            Map.entry("tab.problems", new String[]{"Проблемы", "Problems"})
+            Map.entry("tab.problems", new String[]{"Проблемы", "Problems"}),
+            Map.entry("tab.blocks", new String[]{"Блоки", "Blocks"}),
+            Map.entry("tab.specialRecipes", new String[]{"Сплав / Бочка / Котелок", "Alloy / Barrel / Cooking"}),
+            Map.entry("tab.patches", new String[]{"Патчи (JSON)", "Patches (JSON)"}),
+            Map.entry("tab.textures", new String[]{"Текстуры (PNG)", "Textures (PNG)"}),
+            Map.entry("tab.worldgen", new String[]{"Сущности / Мир", "Entities & Worldgen"}),
+            Map.entry("tab.csharp", new String[]{"C# Код-мод", "C# Code-Mod"})
     );
 
     private I18n() {

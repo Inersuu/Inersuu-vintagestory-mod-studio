@@ -17,7 +17,7 @@ import java.util.zip.ZipOutputStream;
 public class ModExporter {
 
     private static final Set<String> EXCLUDED_TOP_LEVEL = Set.of(
-            ".git", ".gradle", ".idea", ".vscode", "build", "bin", "out"
+            ".git", ".gradle", ".idea", ".vscode", "build", "bin", "obj", "out"
     );
 
     public Path exportZip(ModWorkspace workspace, Path targetZip) throws IOException {
@@ -80,6 +80,14 @@ public class ModExporter {
         if (rel.getNameCount() == 0) return true;
         String first = rel.getName(0).toString();
         if (EXCLUDED_TOP_LEVEL.contains(first)) return true;
+        if ("src".equalsIgnoreCase(first)) {
+            for (int i = 1; i < rel.getNameCount(); i++) {
+                String seg = rel.getName(i).toString().toLowerCase();
+                if ("bin".equals(seg) || "obj".equals(seg)) {
+                    return true;
+                }
+            }
+        }
         String fileName = rel.getFileName().toString().toLowerCase();
         return fileName.endsWith(".zip") || fileName.equals(".ds_store") || fileName.equals("thumbs.db");
     }
