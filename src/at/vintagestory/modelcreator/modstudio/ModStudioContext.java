@@ -36,6 +36,7 @@ public final class ModStudioContext {
     }
 
     public static void restoreLastWorkspaceIfPresent() {
+        ensureDefaultGamePath();
         if (activeWorkspace != null || ModelCreator.prefs == null) {
             return;
         }
@@ -47,6 +48,31 @@ public final class ModStudioContext {
                     activeWorkspace = ModWorkspace.open(dir);
                 } catch (Exception ignored) {
                 }
+            }
+        }
+    }
+
+    public static void ensureDefaultGamePath() {
+        if (ModelCreator.prefs == null) return;
+        String current = ModelCreator.prefs.get("vsGamePath", "");
+        if (current != null && !current.isBlank() && Files.isDirectory(Path.of(current))) {
+            return;
+        }
+        String appData = System.getenv("APPDATA");
+        String[] candidates = new String[] {
+                "F:\\Games\\VintageStory",
+                "C:\\Program Files\\Vintagestory",
+                "C:\\Games\\VintageStory",
+                "D:\\Games\\VintageStory",
+                "E:\\Games\\VintageStory",
+                appData != null ? appData + "\\Vintagestory" : ""
+        };
+        for (String c : candidates) {
+            if (c == null || c.isBlank()) continue;
+            Path p = Path.of(c);
+            if (Files.isDirectory(p.resolve("assets"))) {
+                ModelCreator.prefs.put("vsGamePath", p.toString());
+                return;
             }
         }
     }

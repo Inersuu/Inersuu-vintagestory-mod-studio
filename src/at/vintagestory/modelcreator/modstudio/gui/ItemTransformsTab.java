@@ -24,6 +24,9 @@ public class ItemTransformsTab extends JPanel {
     };
 
     private final Runnable onModified;
+    private Runnable onRequestLoad3DModel;
+    private java.util.function.Consumer<Boolean> onPreviewToggled;
+    private Runnable onTransformVisualChanged;
     private boolean loading;
 
     private final Map<String, TransformSpec> specs = new LinkedHashMap<>();
@@ -64,7 +67,9 @@ public class ItemTransformsTab extends JPanel {
         topBar.add(includeInJsonCheck);
         topBar.add(live3DPreviewCheck);
 
+        JButton load3dBtn = new JButton(I18n.pick("Загрузить модель в 3D", "Load Model in 3D"));
         JButton resetBtn = new JButton(I18n.pick("Сброс VS", "Reset Default"));
+        topBar.add(load3dBtn);
         topBar.add(resetBtn);
         add(topBar, BorderLayout.NORTH);
 
@@ -113,8 +118,28 @@ public class ItemTransformsTab extends JPanel {
             }
         });
         live3DPreviewCheck.addActionListener(e -> {
-            ModStudioContext.getTransformPreview().setEnabled(live3DPreviewCheck.isSelected());
+            boolean enabled = live3DPreviewCheck.isSelected();
+            ModStudioContext.getTransformPreview().setEnabled(enabled);
             syncPreview();
+            if (enabled && onRequestLoad3DModel != null) {
+                onRequestLoad3DModel.run();
+            }
+            if (onPreviewToggled != null) {
+                onPreviewToggled.accept(enabled);
+            }
+        });
+        load3dBtn.addActionListener(e -> {
+            if (onRequestLoad3DModel != null) {
+                onRequestLoad3DModel.run();
+            }
+            if (!live3DPreviewCheck.isSelected()) {
+                live3DPreviewCheck.setSelected(true);
+                ModStudioContext.getTransformPreview().setEnabled(true);
+                syncPreview();
+            }
+            if (onPreviewToggled != null) {
+                onPreviewToggled.accept(true);
+            }
         });
         resetBtn.addActionListener(e -> {
             String slot = currentSlot();
@@ -164,9 +189,24 @@ public class ItemTransformsTab extends JPanel {
         }
     }
 
+    public void setOnRequestLoad3DModel(Runnable callback) {
+        this.onRequestLoad3DModel = callback;
+    }
+
+    public void setOnPreviewToggled(java.util.function.Consumer<Boolean> callback) {
+        this.onPreviewToggled = callback;
+    }
+
+    public void setOnTransformVisualChanged(Runnable callback) {
+        this.onTransformVisualChanged = callback;
+    }
+
     public void disablePreview() {
         live3DPreviewCheck.setSelected(false);
         ModStudioContext.getTransformPreview().clear();
+        if (onPreviewToggled != null) {
+            onPreviewToggled.accept(false);
+        }
     }
 
     private String currentSlot() {
@@ -214,6 +254,9 @@ public class ItemTransformsTab extends JPanel {
     private void syncPreview() {
         String slot = currentSlot();
         ModStudioContext.getTransformPreview().update(slot, specs.get(slot));
+        if (onTransformVisualChanged != null) {
+            onTransformVisualChanged.run();
+        }
     }
 
     private void notifyChanged() {

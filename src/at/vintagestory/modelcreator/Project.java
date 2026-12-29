@@ -61,6 +61,34 @@ public class Project
 	}
 	
 	
+	/**
+	 * Loads project elements and pending textures into the editor without ever popping up
+	 * modal backdrop JFileChooser dialogs (safe for automatic Mod Studio preview switching).
+	 */
+	public void LoadIntoEditorSilent(IElementManager manager)
+	{
+		for (Animation anim : Animations) {
+			anim.ResolveRelations(this);
+		}
+		for (PendingTexture ptex : PendingTextures) {
+			ModelCreator.Instance.AddPendingTexture(ptex);
+		}
+		if (tree != null) {
+			ModelCreator.ignoreValueUpdates = true;
+			tree.clearElements();
+			if (collapsedPaths != null) tree.loadCollapsedPaths(collapsedPaths);
+			ModelCreator.ignoreValueUpdates = false;
+			for (Element elem : rootElements) {
+				tree.addRootElement(elem);
+			}
+			tree.selectElement(SelectedElement);
+		}
+		if (Animations.size() > 0) {
+			SelectedAnimation = Animations.get(0);
+			SelectedAnimation.SetFramesDirty();
+		}
+	}
+
 	public void LoadIntoEditor(IElementManager manager)
 	{
 		for (Animation anim : Animations) {

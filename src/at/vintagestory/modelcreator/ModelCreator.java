@@ -69,6 +69,7 @@ import at.vintagestory.modelcreator.model.PendingTexture;
 import at.vintagestory.modelcreator.model.TextureEntry;
 import at.vintagestory.modelcreator.modstudio.I18n;
 import at.vintagestory.modelcreator.modstudio.ModStudioContext;
+import at.vintagestory.modelcreator.modstudio.gui.ModStudioFrame;
 import at.vintagestory.modelcreator.util.screenshot.AnimationCapture;
 import at.vintagestory.modelcreator.util.screenshot.PendingScreenshot;
 import at.vintagestory.modelcreator.util.screenshot.ScreenshotCapture;
@@ -118,6 +119,13 @@ public class ModelCreator extends JFrame implements ITextureCallback
 	public JScrollPane scroll;
 	public static RightPanel rightTopPanel;
 	private Element grabbedElem = null;
+
+	// Unified Single-Window Workspace Switcher (Model Creator <-> Mod Studio)
+	private CardLayout workspaceCards;
+	private JPanel workspaceContainer;
+	private JPanel modelCreatorView;
+	private ModStudioFrame modStudioPanel;
+	public volatile boolean modStudioActive = false;
 
 	// Texture Loading Cache
 	List<PendingTexture> pendingTextures = Collections.synchronizedList(new ArrayList<PendingTexture>());
@@ -362,11 +370,13 @@ public class ModelCreator extends JFrame implements ITextureCallback
 	{
 		Icons.init(getClass());
 		
+		modelCreatorView = new JPanel(new BorderLayout(10, 0));
+
 		rightTopPanel = new RightPanel(this);
 
 		leftKeyframesPanel = new LeftKeyFramesPanel(rightTopPanel);
 		leftKeyframesPanel.setVisible(false);
-		add(leftKeyframesPanel, BorderLayout.WEST);
+		modelCreatorView.add(leftKeyframesPanel, BorderLayout.WEST);
 		
 		// Canvas stuff
 		canvas = new Canvas();
@@ -391,7 +401,7 @@ public class ModelCreator extends JFrame implements ITextureCallback
 		// so that our canvas would not get affected by the base component's layout.
 		JPanel panel = new JPanel(null);
 		panel.add(canvas);
-		add(panel, BorderLayout.CENTER);
+		modelCreatorView.add(panel, BorderLayout.CENTER);
 		
 		// Inherit size from JPanel, apply the ui scale factor
 		panel.addComponentListener(new ComponentAdapter()
@@ -413,12 +423,64 @@ public class ModelCreator extends JFrame implements ITextureCallback
 		scroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
 		scroll.getVerticalScrollBar().setUnitIncrement(16);
 
-		add(scroll, BorderLayout.EAST);
+		modelCreatorView.add(scroll, BorderLayout.EAST);
+
+		// Unified single-window workspace switcher: Model Creator <-> Mod Studio
+		workspaceCards = new CardLayout();
+		workspaceContainer = new JPanel(workspaceCards);
+		workspaceContainer.add(modelCreatorView, "MODEL");
+
+		modStudioPanel = ModStudioFrame.getOrCreatePanel();
+		workspaceContainer.add(modStudioPanel, "STUDIO");
+		workspaceCards.show(workspaceContainer, "MODEL");
+		add(workspaceContainer, BorderLayout.CENTER);
 		
 		uvSidebar = new LeftUVSidebar("UV Editor", rightTopPanel);
 		
 		JPopupMenu.setDefaultLightWeightPopupEnabled(false);
 		setJMenuBar(guiMain = new GuiMenu(this));
+	}
+
+	public void switchToModelCreator()
+	{
+		SwingUtilities.invokeLater(() -> {
+			if (modStudioPanel != null) {
+				modStudioPanel.onDeactivated();
+			}
+			modStudioActive = false;
+			workspaceCards.show(workspaceContainer, "MODEL");
+			if (guiMain != null) guiMain.setWorkspaceMode(false);
+			ModelCreator.updateValues(null);
+			revalidate();
+			repaint();
+			if (canvas != null) {
+				newCanvasSize.set(canvas.getSize());
+				canvas.requestFocus();
+			}
+		});
+	}
+
+	public void switchToModStudio()
+	{
+		SwingUtilities.invokeLater(() -> {
+			modStudioActive = true;
+			workspaceCards.show(workspaceContainer, "STUDIO");
+			if (modStudioPanel != null) {
+				modStudioPanel.onActivated();
+			}
+			if (guiMain != null) guiMain.setWorkspaceMode(true);
+			revalidate();
+			repaint();
+		});
+	}
+
+	public void toggleWorkspaceMode()
+	{
+		if (modStudioActive) {
+			switchToModelCreator();
+		} else {
+			switchToModStudio();
+		}
 	}
 
 	private List<Image> getIcons()
@@ -548,6 +610,15 @@ public class ModelCreator extends JFrame implements ITextureCallback
 			
 			WindWaveCounter = (frameCounter / 60.0) % 2000;
 			
+			if (modStudioActive) {
+				// Keep LWJGL's child HWND message pump alive so Windows SendMessage from Swing EDT never deadlocks,
+				// while pausing OpenGL texture uploads/rendering and keyboard/mouse polling until returning to 3D tab.
+				Display.processMessages();
+				Thread.sleep(16);
+				prevFrameMillisec = System.currentTimeMillis();
+				continue;
+			}
+
 			synchronized (pendingTextures)
 			{
 				for (PendingTexture texture : pendingTextures)
@@ -1186,15 +1257,18 @@ public class ModelCreator extends JFrame implements ITextureCallback
 	{										
 		if (errormessage != null)
 		{
+			if (modStudioActive) {
+				System.err.println("Texture warning: " + errormessage);
+				return;
+			}
 			SwingUtilities.invokeLater(new Runnable() {
 				@Override
 				public void run() {
 					JOptionPane error = new JOptionPane();
 					error.setMessage(errormessage);
-					JDialog dialog = error.createDialog(canvas, "Texture Error");
-					dialog.setLocationRelativeTo(null);
+					JDialog dialog = error.createDialog(ModelCreator.this, "Texture Error");
+					dialog.setLocationRelativeTo(ModelCreator.this);
 					dialog.setModal(true);
-					dialog.setAlwaysOnTop(true);
 					dialog.setVisible(true);
 			}});
 		} else {
@@ -1208,6 +1282,41 @@ public class ModelCreator extends JFrame implements ITextureCallback
 		}
 		
 
+	}
+
+	/**
+	 * Non-blocking, dialog-free shape loader used by Mod Studio when selecting items.
+	 */
+	public void LoadFileForPreview(String filePath)
+	{
+		if (filePath == null) return;
+		ModelCreator.currentBackdropProject = null;
+		ignoreDidModify++;
+		ignoreValueUpdates = true;
+		try {
+			Importer importer = new Importer(filePath);
+			Project project = importer.loadFromJSON("normal");
+			Project oldproject = currentProject;
+			currentProject = project;
+			if (oldproject != null) {
+				for (TextureEntry entry : oldproject.TexturesByCode.values()) {
+					entry.Dispose();
+				}
+			}
+			currentProject.LoadIntoEditorSilent(ModelCreator.rightTopPanel);
+			changeHistory.clear();
+			changeHistory.addHistoryState(currentProject);
+			currentProject.needsSaving = false;
+			currentProject.reloadStepparentRelationShips();
+		} catch (Exception ex) {
+			ex.printStackTrace();
+		} finally {
+			ignoreValueUpdates = false;
+			ignoreDidModify--;
+		}
+		if (!modStudioActive) {
+			ModelCreator.updateValues(null);
+		}
 	}
 
 	public void LoadFile(String filePath)

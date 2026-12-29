@@ -93,6 +93,29 @@ public class ModWorkspace {
         modInfo.save(rootDir.resolve("modinfo.json"));
     }
 
+    /**
+     * Automatically adds an external mod dependency to modinfo.json when the user references
+     * an item/block belonging to another mod. Returns true if a new dependency was added.
+     */
+    public boolean ensureExternalDependency(String externalModId, String version) {
+        if (externalModId == null || externalModId.isBlank()) return false;
+        String cleanId = externalModId.trim().toLowerCase();
+        if ("game".equals(cleanId) || cleanId.equalsIgnoreCase(getModId())) {
+            return false;
+        }
+        java.util.Map<String, String> deps = new java.util.LinkedHashMap<>(modInfo.getDependencies());
+        if (deps.containsKey(cleanId)) {
+            return false;
+        }
+        deps.put(cleanId, version == null ? "" : version.trim());
+        modInfo.setDependencies(deps);
+        try {
+            saveModInfo();
+        } catch (IOException ignored) {
+        }
+        return true;
+    }
+
     public String getModId() {
         String id = modInfo.getModId();
         return id.isBlank() ? "mymod" : id;

@@ -3,6 +3,7 @@ package at.vintagestory.modelcreator.modstudio.gui;
 import at.vintagestory.modelcreator.ModelCreator;
 import at.vintagestory.modelcreator.modstudio.I18n;
 import at.vintagestory.modelcreator.modstudio.ModStudioContext;
+import at.vintagestory.modelcreator.modstudio.catalog.ModAssetCatalog;
 import at.vintagestory.modelcreator.modstudio.items.ItemDocument;
 import at.vintagestory.modelcreator.modstudio.items.ModValidator;
 import at.vintagestory.modelcreator.modstudio.json.VsJson;
@@ -15,6 +16,8 @@ import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import java.awt.*;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -25,11 +28,11 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * Main Vintage Story Mod Studio window integrated live with ModelCreator.
- * Provides a Mod Workspace browser, full custom item authoring, 3D transform preview,
- * crafting grid recipes, RU/EN localization, validation, and ZIP/Mods export.
+ * Embedded Vintage Story Mod Studio workspace panel hosted inside the single ModelCreator window.
+ * Switches cleanly with the 3D Model Creator tab, includes a responsive right-side 3D preview dock,
+ * full custom item authoring, crafting grid recipes, RU/EN localization, validation, and ZIP/Mods export.
  */
-public class ModStudioFrame extends JFrame {
+public class ModStudioFrame extends JPanel {
 
     private static ModStudioFrame instance;
 
@@ -52,6 +55,9 @@ public class ModStudioFrame extends JFrame {
     private JButton validateBtn;
     private JButton deployBtn;
     private JPanel leftBrowserPanel;
+    private JSplitPane outerSplit;
+    private Item3DPreviewPanel preview3DPanel;
+    private boolean previewDockOpen = false;
 
     private final DefaultMutableTreeNode treeRoot = new DefaultMutableTreeNode("Mod Workspace");
     private final DefaultTreeModel treeModel = new DefaultTreeModel(treeRoot);
@@ -72,15 +78,22 @@ public class ModStudioFrame extends JFrame {
 
     private final JTextArea liveJsonArea = new JTextArea();
 
+    public static ModStudioFrame getOrCreatePanel() {
+        if (instance == null) {
+            instance = new ModStudioFrame();
+        }
+        return instance;
+    }
+
     public static void showStudio() {
         SwingUtilities.invokeLater(() -> {
-            if (instance == null) {
-                instance = new ModStudioFrame();
-            }
+            ModStudioFrame panel = getOrCreatePanel();
             ModStudioContext.restoreLastWorkspaceIfPresent();
-            instance.refreshWorkspaceTree();
-            instance.setVisible(true);
-            instance.toFront();
+            ModAssetCatalog.getInstance().ensureLoadedAsync();
+            panel.refreshWorkspaceTree();
+            if (ModelCreator.Instance != null) {
+                ModelCreator.Instance.switchToModStudio();
+            }
         });
     }
 
@@ -144,37 +157,43 @@ public class ModStudioFrame extends JFrame {
     }
 
     private ModStudioFrame() {
-        super(I18n.t("studio.title"));
-        setSize(1180, 760);
-        setMinimumSize(new Dimension(920, 620));
-        setLocationRelativeTo(ModelCreator.Instance);
-        setDefaultCloseOperation(HIDE_ON_CLOSE);
-        setLayout(new BorderLayout(6, 6));
-
-        addWindowListener(new WindowAdapter() {
-            @Override
-            public void windowClosing(WindowEvent e) {
-                transformsTab.disablePreview();
-                tutorialPanel.stopAndClose();
-            }
-        });
+        super(new BorderLayout(6, 6));
+        setBackground(VsTheme.BG_WINDOW);
 
         Runnable onFormEdited = this::onItemFormChanged;
 
         generalTab = new ItemGeneralTab(onFormEdited);
         visualsTab = new ItemVisualsTab(ModStudioContext::getActiveWorkspace, onFormEdited);
         transformsTab = new ItemTransformsTab(onFormEdited);
+        transformsTab.setOnRequestLoad3DModel(() -> {
+            loadItemShapeInto3D(currentItem, false);
+            if (preview3DPanel != null) preview3DPanel.refreshPreview();
+        });
+        transformsTab.setOnPreviewToggled(this::setRightPreviewVisible);
+        transformsTab.setOnTransformVisualChanged(() -> {
+            if (preview3DPanel != null && previewDockOpen) preview3DPanel.refreshPreview();
+        });
         combatTab = new ItemCombatTab(onFormEdited);
         survivalTab = new ItemSurvivalTab(onFormEdited);
+        survivalTab.setOnExternalAssetPicked(this::handleExternalAssetPicked);
         behaviorsTab = new ItemBehaviorsTab(onFormEdited);
         langTab = new ItemLangTab(ModStudioContext::getActiveWorkspace);
         recipeTab = new GridRecipeTab(ModStudioContext::getActiveWorkspace, () -> currentItem, this::refreshWorkspaceTree);
+        recipeTab.setOnExternalAssetPicked(this::handleExternalAssetPicked);
         modInfoTab = new ModInfoTab(ModStudioContext::getActiveWorkspace, this::refreshWorkspaceTree);
         problemsTab = new ProblemsTab(this::runValidation);
+        preview3DPanel = new Item3DPreviewPanel(() -> transformsTab.disablePreview());
 
         add(buildToolbar(), BorderLayout.NORTH);
         add(buildMainSplit(), BorderLayout.CENTER);
         add(buildStatusBar(), BorderLayout.SOUTH);
+
+        addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                updateResponsivePreviewWidth();
+            }
+        });
 
         tutorialPanel = new TutorialOverlayPanel(
                 buildTutorialSteps(),
@@ -185,9 +204,25 @@ public class ModStudioFrame extends JFrame {
                 },
                 this::repaint
         );
-        setGlassPane(tutorialPanel);
 
         loadItemIntoTabs(currentItem);
+    }
+
+    public TutorialOverlayPanel getTutorialOverlay() {
+        return tutorialPanel;
+    }
+
+    public void onDeactivated() {
+        tutorialPanel.stopAndClose();
+    }
+
+    public void onActivated() {
+        ModStudioContext.restoreLastWorkspaceIfPresent();
+        ModAssetCatalog.getInstance().ensureLoadedAsync();
+        refreshWorkspaceTree();
+        if (previewDockOpen) {
+            SwingUtilities.invokeLater(this::updateResponsivePreviewWidth);
+        }
     }
 
     private List<TutorialStep> buildTutorialSteps() {
@@ -315,6 +350,7 @@ public class ModStudioFrame extends JFrame {
         JButton exportZipBtn = new JButton(I18n.t("btn.exportZip"));
         deployBtn = new JButton(I18n.t("btn.deploy"));
         JButton refreshBtn = new JButton(I18n.t("btn.refresh"));
+        JButton previewToggleBtn = new JButton(I18n.pick("3D-панель", "3D Dock"));
         JButton tutorialBtn = new JButton(I18n.t("btn.tutorial"));
         VsTheme.styleAccentButton(tutorialBtn);
 
@@ -328,8 +364,15 @@ public class ModStudioFrame extends JFrame {
         });
         exportZipBtn.addActionListener(e -> exportActiveModZip(this));
         deployBtn.addActionListener(e -> deployActiveModToGame(this));
-        refreshBtn.addActionListener(e -> refreshWorkspaceTree());
+        refreshBtn.addActionListener(e -> {
+            refreshWorkspaceTree();
+            ModAssetCatalog.getInstance().refreshAsync();
+        });
+        previewToggleBtn.addActionListener(e -> setRightPreviewVisible(!previewDockOpen));
         tutorialBtn.addActionListener(e -> {
+            if (ModelCreator.Instance != null) {
+                ModelCreator.Instance.setGlassPane(tutorialPanel);
+            }
             if (tutorialPanel.isVisible()) {
                 tutorialPanel.stopAndClose();
             } else {
@@ -350,6 +393,7 @@ public class ModStudioFrame extends JFrame {
         bar.add(deployBtn);
         bar.addSeparator();
         bar.add(refreshBtn);
+        bar.add(previewToggleBtn);
         bar.addSeparator();
         bar.add(tutorialBtn);
         bar.add(Box.createHorizontalGlue());
@@ -400,9 +444,54 @@ public class ModStudioFrame extends JFrame {
             }
         });
 
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftBrowserPanel, tabs);
-        split.setDividerLocation(255);
-        return split;
+        JSplitPane innerSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftBrowserPanel, tabs);
+        innerSplit.setDividerLocation(245);
+
+        preview3DPanel.setVisible(false);
+        outerSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, innerSplit, preview3DPanel);
+        outerSplit.setResizeWeight(1.0);
+        outerSplit.setDividerSize(0);
+        return outerSplit;
+    }
+
+    private void setRightPreviewVisible(boolean visible) {
+        previewDockOpen = visible;
+        preview3DPanel.setVisible(visible);
+        if (visible) {
+            outerSplit.setDividerSize(6);
+            loadItemShapeInto3D(currentItem, true);
+            preview3DPanel.refreshPreview();
+            SwingUtilities.invokeLater(this::updateResponsivePreviewWidth);
+        } else {
+            outerSplit.setDividerSize(0);
+        }
+        outerSplit.revalidate();
+        outerSplit.repaint();
+    }
+
+    /**
+     * Responsive right-side 3D preview width scaling proportionally with window width (28%-34%).
+     */
+    private void updateResponsivePreviewWidth() {
+        if (!previewDockOpen || outerSplit == null) return;
+        int totalW = outerSplit.getWidth();
+        if (totalW <= 400) return;
+        int previewW = Math.max(260, Math.min(520, (int) Math.round(totalW * 0.31)));
+        outerSplit.setDividerLocation(Math.max(580, totalW - previewW));
+        preview3DPanel.refreshPreview();
+    }
+
+    private void handleExternalAssetPicked(ModAssetCatalog.CatalogEntry entry) {
+        if (entry == null) return;
+        ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+        if (ws == null) return;
+        if (ws.ensureExternalDependency(entry.modId(), entry.modVersion())) {
+            modInfoTab.loadFromWorkspace();
+            statusBar.setText(I18n.pick(
+                    "Автоматически добавлена зависимость мода в modinfo.json: ",
+                    "Auto-added mod dependency to modinfo.json: ")
+                    + entry.modId() + (entry.modVersion().isBlank() ? "" : " (" + entry.modVersion() + ")"));
+        }
     }
 
     private JPanel buildLiveJsonTab() {
@@ -440,6 +529,7 @@ public class ModStudioFrame extends JFrame {
         ModWorkspace ws = ModDialogs.showNewModDialog(this);
         if (ws != null) {
             ModStudioContext.setActiveWorkspace(ws);
+            ModAssetCatalog.getInstance().refreshAsync();
             refreshWorkspaceTree();
             modInfoTab.loadFromWorkspace();
             statusBar.setText(I18n.pick("Создан мод: ", "Created mod: ") + ws.getRootDir());
@@ -451,6 +541,7 @@ public class ModStudioFrame extends JFrame {
         ModWorkspace ws = ModDialogs.showOpenModDialog(this, current != null ? current.getRootDir() : null);
         if (ws != null) {
             ModStudioContext.setActiveWorkspace(ws);
+            ModAssetCatalog.getInstance().refreshAsync();
             refreshWorkspaceTree();
             modInfoTab.loadFromWorkspace();
             statusBar.setText(I18n.pick("Открыт мод: ", "Opened mod: ") + ws.getRootDir());
@@ -618,6 +709,7 @@ public class ModStudioFrame extends JFrame {
                     currentItem = ItemDocument.load(asset.path());
                     itemDirty = false;
                     loadItemIntoTabs(currentItem);
+                    loadItemShapeInto3D(currentItem, true);
                     tabs.setSelectedComponent(generalTab);
                     statusBar.setText(I18n.pick("Открыт предмет: ", "Opened item: ") + asset.label());
                 } catch (Exception ex) {
@@ -627,7 +719,7 @@ public class ModStudioFrame extends JFrame {
             case "shape" -> {
                 if (ModelCreator.Instance != null) {
                     ModelCreator.Instance.LoadFile(asset.path().toString());
-                    ModelCreator.Instance.toFront();
+                    ModelCreator.Instance.switchToModelCreator();
                     statusBar.setText(I18n.pick("Модель загружена в 3D-редактор: ", "Loaded into 3D viewport: ") + asset.label());
                 }
             }
@@ -646,6 +738,51 @@ public class ModStudioFrame extends JFrame {
                 Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.StringSelection(assetPath), null);
                 statusBar.setText(I18n.pick("Путь текстуры скопирован в буфер: ", "Texture asset path copied: ") + assetPath);
             }
+        }
+    }
+
+    private void loadItemShapeInto3D(ItemDocument doc, boolean silent) {
+        if (doc == null || ModelCreator.Instance == null) return;
+        ModStudioContext.ensureDefaultGamePath();
+        ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+        if (ws == null) return;
+
+        // Avoid overwriting unsaved user edits in the 3D editor during automatic preview loads
+        if (silent && ModelCreator.currentProject != null
+                && ModelCreator.currentProject.needsSaving
+                && !ModelCreator.currentProject.rootElements.isEmpty()) {
+            return;
+        }
+
+        String shapeRef = doc.getEffectiveShapeRef();
+        if (shapeRef.isBlank()) {
+            if (!silent) {
+                statusBar.setText(I18n.pick("У предмета не задан shape.base.", "Item has no shape.base configured."));
+            }
+            return;
+        }
+
+        Path resolved = ws.resolveAsset(shapeRef, "shapes", ".json");
+        if (resolved == null || !Files.isRegularFile(resolved)) {
+            if (!silent) {
+                JOptionPane.showMessageDialog(this,
+                        I18n.pick("Файл 3D-модели не найден: ", "3D shape file not found: ") + shapeRef
+                                + "\n" + I18n.pick("Проверьте «Путь к игре Vintage Story» во вкладке «О моде».", "Check 'Vintage Story Game Path' in the Mod Info tab."));
+            }
+            return;
+        }
+
+        String resolvedStr = resolved.toString();
+        if (ModelCreator.currentProject != null && resolvedStr.equals(ModelCreator.currentProject.filePath)) {
+            if (preview3DPanel != null && previewDockOpen) {
+                preview3DPanel.refreshPreview();
+            }
+            return;
+        }
+        ModelCreator.Instance.LoadFileForPreview(resolvedStr);
+        statusBar.setText(I18n.pick("3D-модель загружена в вьюпорт: ", "3D model loaded in viewport: ") + shapeRef);
+        if (preview3DPanel != null && previewDockOpen) {
+            SwingUtilities.invokeLater(preview3DPanel::refreshPreview);
         }
     }
 

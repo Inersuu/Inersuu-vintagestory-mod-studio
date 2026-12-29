@@ -33,6 +33,7 @@ import at.vintagestory.modelcreator.model.Animation;
 import at.vintagestory.modelcreator.model.Element;
 import at.vintagestory.modelcreator.modstudio.I18n;
 import at.vintagestory.modelcreator.modstudio.gui.ModStudioFrame;
+import at.vintagestory.modelcreator.modstudio.gui.VsTheme;
 import at.vintagestory.modelcreator.modstudio.util.ElementMirrorUtil;
 import at.vintagestory.modelcreator.util.Mat4f;
 import at.vintagestory.modelcreator.util.UVMapExporter;
@@ -170,6 +171,10 @@ public class GuiMenu extends JMenuBar
 	private JMenuItem itemMirrorX;
 	private JMenuItem itemMirrorY;
 	private JMenuItem itemMirrorZ;
+
+	/* Unified Window Mode Switcher */
+	private javax.swing.JButton tabModelBtn;
+	private javax.swing.JButton tabStudioBtn;
 
 	
 	public GuiMenu(ModelCreator creator)
@@ -490,9 +495,43 @@ public class GuiMenu extends JMenuBar
 		add(menuProject);
 		add(menuTools);
 		add(menuModStudio);
+		add(Box.createHorizontalStrut(12));
+
+		tabModelBtn = new javax.swing.JButton("◫ VS Model Creator");
+		tabModelBtn.setFocusable(false);
+		tabModelBtn.setMargin(new Insets(1, 10, 1, 10));
+		tabModelBtn.setToolTipText(I18n.pick("3D-редактор моделей", "3D Model Creator"));
+		tabModelBtn.addActionListener(e -> creator.switchToModelCreator());
+
+		tabStudioBtn = new javax.swing.JButton("◈ VS Mod Studio");
+		tabStudioBtn.setFocusable(false);
+		tabStudioBtn.setMargin(new Insets(1, 10, 1, 10));
+		tabStudioBtn.setToolTipText(I18n.pick("Редактор модов и предметов (Ctrl+M)", "Mod & Item Studio (Ctrl+M)"));
+		tabStudioBtn.addActionListener(e -> ModStudioFrame.showStudio());
+
+		setWorkspaceMode(false);
+
+		add(tabModelBtn);
+		add(Box.createHorizontalStrut(4));
+		add(tabStudioBtn);
+
 		add(Box.createHorizontalGlue());
 		add(exportMenu);
 		add(helpMenu);
+	}
+
+	public void setWorkspaceMode(boolean studioActive) {
+		if (tabModelBtn == null || tabStudioBtn == null) return;
+		if (studioActive) {
+			tabModelBtn.setBackground(VsTheme.BG_BUTTON);
+			tabModelBtn.setForeground(VsTheme.TEXT_MUTED);
+			VsTheme.styleAccentButton(tabStudioBtn);
+		} else {
+			VsTheme.styleAccentButton(tabModelBtn);
+			tabStudioBtn.setBackground(VsTheme.BG_BUTTON);
+			tabStudioBtn.setForeground(VsTheme.TEXT_MUTED);
+		}
+		repaint();
 	}
 
 	private void initActions()
@@ -513,7 +552,7 @@ public class GuiMenu extends JMenuBar
 		itemSave.setAccelerator(strokes[2]);
 		itemReloadTextures.setAccelerator(strokes[3]);
 
-		itemOpenModStudio.addActionListener(e -> ModStudioFrame.showStudio());
+		itemOpenModStudio.addActionListener(e -> creator.toggleWorkspaceMode());
 		itemNewMod.addActionListener(e -> ModStudioFrame.openNewModWizard());
 		itemOpenMod.addActionListener(e -> ModStudioFrame.openExistingModChooser());
 		itemVsGamePath.addActionListener(e -> {

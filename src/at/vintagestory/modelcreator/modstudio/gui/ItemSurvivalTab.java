@@ -1,6 +1,7 @@
 package at.vintagestory.modelcreator.modstudio.gui;
 
 import at.vintagestory.modelcreator.modstudio.I18n;
+import at.vintagestory.modelcreator.modstudio.catalog.ModAssetCatalog;
 import at.vintagestory.modelcreator.modstudio.items.ItemDocument;
 import at.vintagestory.modelcreator.modstudio.json.VsJson;
 import com.google.gson.JsonObject;
@@ -10,6 +11,7 @@ import javax.swing.table.DefaultTableModel;
 import java.awt.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Tab 5: Food & Nutrition, Storage & Transitions (Perish/Dry/Cure/Melt),
@@ -26,6 +28,7 @@ public class ItemSurvivalTab extends JPanel {
     };
 
     private final Runnable onModified;
+    private Consumer<ModAssetCatalog.CatalogEntry> onExternalAssetPicked;
     private boolean loading;
 
     // Nutrition
@@ -202,6 +205,26 @@ public class ItemSurvivalTab extends JPanel {
         crushOutCode.getDocument().addDocumentListener(SimpleDocListener.of(this::notifyChanged));
         crushHardness.addChangeListener(e -> notifyChanged());
         crushQty.addChangeListener(e -> notifyChanged());
+
+        AssetAutoComplete.attach(smeltOutCode, false, entry -> {
+            smeltOutType.setSelectedItem(entry.type());
+            notifyChanged();
+            if (onExternalAssetPicked != null) onExternalAssetPicked.accept(entry);
+        });
+        AssetAutoComplete.attach(grindOutCode, false, entry -> {
+            grindOutType.setSelectedItem(entry.type());
+            notifyChanged();
+            if (onExternalAssetPicked != null) onExternalAssetPicked.accept(entry);
+        });
+        AssetAutoComplete.attach(crushOutCode, false, entry -> {
+            crushOutType.setSelectedItem(entry.type());
+            notifyChanged();
+            if (onExternalAssetPicked != null) onExternalAssetPicked.accept(entry);
+        });
+    }
+
+    public void setOnExternalAssetPicked(Consumer<ModAssetCatalog.CatalogEntry> callback) {
+        this.onExternalAssetPicked = callback;
     }
 
     public void loadFrom(ItemDocument doc) {

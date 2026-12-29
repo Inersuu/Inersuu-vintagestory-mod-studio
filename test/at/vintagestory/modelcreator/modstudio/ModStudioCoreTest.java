@@ -2,7 +2,9 @@ package at.vintagestory.modelcreator.modstudio;
 
 import at.vintagestory.modelcreator.enums.EnumAxis;
 import at.vintagestory.modelcreator.model.Element;
+import at.vintagestory.modelcreator.modstudio.catalog.ModAssetCatalog;
 import at.vintagestory.modelcreator.modstudio.gui.GridRecipeTab;
+import at.vintagestory.modelcreator.modstudio.gui.Item3DPreviewPanel;
 import at.vintagestory.modelcreator.modstudio.gui.ItemBehaviorsTab;
 import at.vintagestory.modelcreator.modstudio.gui.ItemCombatTab;
 import at.vintagestory.modelcreator.modstudio.gui.ItemGeneralTab;
@@ -276,6 +278,144 @@ class ModStudioCoreTest {
             panel.stopAndClose();
             assertFalse(panel.isVisible());
             assertTrue(closed[0]);
+        });
+    }
+
+    @Test
+    void gridRecipeTabLoadsExistingRecipeWithoutWipingIngredients(@TempDir Path tempDir) throws Exception {
+        Path recipeFile = tempDir.resolve("curedmeat.json");
+        Files.writeString(recipeFile, """
+                [
+                  {
+                    "ingredientPattern": "MS",
+                    "ingredients": {
+                      "M": { "type": "item", "code": "game:redmeat-raw" },
+                      "S": { "type": "item", "code": "game:salt" }
+                    },
+                    "width": 2,
+                    "height": 1,
+                    "shapeless": true,
+                    "output": { "type": "item", "code": "chingishan:curedmeat", "quantity": 1 }
+                  },
+                  {
+                    "ingredientPattern": "PS",
+                    "ingredients": {
+                      "P": { "type": "item", "code": "game:poultry-raw" },
+                      "S": { "type": "item", "code": "game:salt" }
+                    },
+                    "width": 2,
+                    "height": 1,
+                    "shapeless": true,
+                    "output": { "type": "item", "code": "chingishan:curedmeat", "quantity": 1 }
+                  }
+                ]
+                """);
+
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            GridRecipeTab tab = new GridRecipeTab(() -> null, ItemDocument::new, () -> {});
+            tab.loadRecipeFile(recipeFile);
+            assertEquals("game:redmeat-raw", tab.getCellText(0, 0));
+            assertEquals("game:salt", tab.getCellText(0, 1));
+            assertEquals("chingishan:curedmeat", tab.getOutputCodeText());
+        });
+    }
+
+    @Test
+    void catalogIndexesModsFoldersAndZipsAndRegistersAutoDependencies(@TempDir Path tempDir) throws Exception {
+        // 1. Active workspace
+        ModWorkspace active = ModWorkspace.createNew(tempDir.resolve("myactive"), "myactive", "My Active", "1.0.0", "", List.of(), "1.22.0");
+
+        // 2. External mod as folder in mock Mods dir
+        Path modsDir = tempDir.resolve("Mods");
+        ModWorkspace extFolder = ModWorkspace.createNew(modsDir.resolve("fishmod"), "fishmod", "Fish Mod", "2.3.0", "", List.of(), "1.22.0");
+        ItemDocument extRod = ItemPresets.create(ItemPresets.PresetType.BLANK, "fishing_rod_pro", "fishmod");
+        extRod.save(extFolder.getItemTypesDir().resolve("fishing_rod_pro.json"));
+        Files.writeString(extFolder.getLangFile("ru"), "{\"item-fishing_rod_pro\": \"Профессиональная удочка\"}");
+
+        // 3. External mod as .zip in mock Mods dir
+        ModWorkspace extZipSrc = ModWorkspace.createNew(tempDir.resolve("zipsrc"), "spicemod", "Spice Mod", "1.4.0", "", List.of(), "1.22.0");
+        ItemDocument spice = ItemPresets.create(ItemPresets.PresetType.BLANK, "fish_spice", "spicemod");
+        spice.save(extZipSrc.getItemTypesDir().resolve("fish_spice.json"));
+        new ModExporter().exportZip(extZipSrc, modsDir.resolve("spicemod_1.4.0.zip"));
+
+        // Index everything
+        ModAssetCatalog catalog = ModAssetCatalog.getInstance();
+        catalog.rebuildNow(active, null, modsDir);
+
+        List<ModAssetCatalog.CatalogEntry> fishHits = catalog.search("fish", 20);
+        assertTrue(fishHits.stream().anyMatch(e -> e.fullCode().equals("fishmod:fishing_rod_pro")));
+        assertTrue(fishHits.stream().anyMatch(e -> e.fullCode().equals("spicemod:fish_spice")));
+
+        List<ModAssetCatalog.CatalogEntry> ruHits = catalog.search("удочка", 10);
+        assertTrue(ruHits.stream().anyMatch(e -> e.fullCode().equals("fishmod:fishing_rod_pro")));
+
+        // Auto-dependency check
+        assertFalse(active.ensureExternalDependency("game", "1.22.0"));
+        assertFalse(active.ensureExternalDependency("myactive", "1.0.0"));
+        assertTrue(active.ensureExternalDependency("fishmod", "2.3.0"));
+        assertTrue(active.ensureExternalDependency("spicemod", "1.4.0"));
+        assertEquals("2.3.0", active.getModInfo().getDependencies().get("fishmod"));
+        assertEquals("1.4.0", active.getModInfo().getDependencies().get("spicemod"));
+
+        // Verify right-side 3D preview panel constructs cleanly on EDT
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            Item3DPreviewPanel preview = new Item3DPreviewPanel(() -> {});
+            preview.setSize(360, 500);
+            preview.refreshPreview();
+            assertNotNull(preview);
+        });
+
+        // If local Vintage Story install is present, verify full vanilla catalog (salt, stick, copper ingot, RU search)
+        Path vsGame = Path.of("F:\\Games\\VintageStory");
+        if (Files.isDirectory(vsGame.resolve("assets"))) {
+            catalog.rebuildNow(active, vsGame, modsDir);
+            assertTrue(catalog.size() > 3000, "Expected full vanilla catalog (>3000 entries), got " + catalog.size());
+            List<ModAssetCatalog.CatalogEntry> sHits = catalog.search("salt", 20);
+            assertTrue(sHits.stream().anyMatch(e -> e.fullCode().equals("game:salt") && e.displayName().contains("Соль")));
+            List<ModAssetCatalog.CatalogEntry> ruCopper = catalog.search("слиток меди", 20);
+            assertTrue(ruCopper.stream().anyMatch(e -> e.fullCode().equals("game:ingot-copper")));
+            List<ModAssetCatalog.CatalogEntry> stickHits = catalog.search("stick", 20);
+            assertTrue(stickHits.stream().anyMatch(e -> e.fullCode().equals("game:stick")));
+        }
+    }
+
+    @Test
+    void openingEveryChinGishanItemInModStudioNeverFreezesOrLoops() throws Exception {
+        Path realMod = Path.of("C:\\Users\\kkach\\Documents\\VSMods\\ChinGishan");
+        if (!Files.isDirectory(realMod)) return;
+
+        ModWorkspace ws = ModWorkspace.open(realMod);
+        List<Path> items = ws.listItemTypes();
+        assertFalse(items.isEmpty());
+
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            Runnable noop = () -> {};
+            ItemGeneralTab general = new ItemGeneralTab(noop);
+            ItemVisualsTab visuals = new ItemVisualsTab(() -> ws, noop);
+            ItemTransformsTab transforms = new ItemTransformsTab(noop);
+            ItemCombatTab combat = new ItemCombatTab(noop);
+            ItemSurvivalTab survival = new ItemSurvivalTab(noop);
+            ItemBehaviorsTab behaviors = new ItemBehaviorsTab(noop);
+            ItemLangTab lang = new ItemLangTab(() -> ws);
+
+            long t0 = System.currentTimeMillis();
+            for (Path p : items) {
+                try {
+                    ItemDocument doc = ItemDocument.load(p);
+                    general.loadFrom(doc);
+                    visuals.loadFrom(doc);
+                    transforms.loadFrom(doc);
+                    combat.loadFrom(doc);
+                    survival.loadFrom(doc);
+                    behaviors.loadFrom(doc);
+                    lang.loadForItem(doc);
+                } catch (Exception ex) {
+                    fail("Failed loading " + p + ": " + ex.getMessage());
+                }
+            }
+            long elapsed = System.currentTimeMillis() - t0;
+            assertTrue(elapsed < 5000, "Loading all ChinGishan items took too long: " + elapsed + "ms");
+            transforms.disablePreview();
         });
     }
 }

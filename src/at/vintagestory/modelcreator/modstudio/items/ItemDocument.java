@@ -242,6 +242,24 @@ public class ItemDocument {
         return VsJson.getString(shape, "base", "");
     }
 
+    /**
+     * Returns shape.base if set, otherwise falls back to the first entry in shapeByType (e.g. fish variants).
+     */
+    public String getEffectiveShapeRef() {
+        String base = getShapeBase();
+        if (!base.isBlank()) return base;
+        JsonObject byType = VsJson.getObject(root, "shapeByType");
+        if (byType != null) {
+            for (Map.Entry<String, JsonElement> e : byType.entrySet()) {
+                if (e.getValue().isJsonObject()) {
+                    String b = VsJson.getString(e.getValue().getAsJsonObject(), "base", "");
+                    if (!b.isBlank()) return b;
+                }
+            }
+        }
+        return "";
+    }
+
     public void setShapeBase(String base) {
         if (base == null || base.isBlank()) {
             JsonObject shape = VsJson.getObject(root, "shape");

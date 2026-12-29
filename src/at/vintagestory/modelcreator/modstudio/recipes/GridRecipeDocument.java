@@ -42,14 +42,40 @@ public class GridRecipeDocument {
     }
 
     public static GridRecipeDocument load(Path path) throws IOException {
+        List<GridRecipeDocument> all = loadAll(path);
+        return all.isEmpty() ? new GridRecipeDocument(new JsonObject(), path) : all.get(0);
+    }
+
+    public static List<GridRecipeDocument> loadAll(Path path) throws IOException {
         JsonElement el = VsJson.read(path);
-        if (el != null && el.isJsonArray() && !el.getAsJsonArray().isEmpty() && el.getAsJsonArray().get(0).isJsonObject()) {
-            return new GridRecipeDocument(el.getAsJsonArray().get(0).getAsJsonObject(), path);
+        List<GridRecipeDocument> list = new java.util.ArrayList<>();
+        if (el != null && el.isJsonArray()) {
+            for (JsonElement item : el.getAsJsonArray()) {
+                if (item != null && item.isJsonObject()) {
+                    list.add(new GridRecipeDocument(item.getAsJsonObject(), path));
+                }
+            }
+        } else if (el != null && el.isJsonObject()) {
+            list.add(new GridRecipeDocument(el.getAsJsonObject(), path));
         }
-        if (el != null && el.isJsonObject()) {
-            return new GridRecipeDocument(el.getAsJsonObject(), path);
+        if (list.isEmpty()) {
+            list.add(new GridRecipeDocument(new JsonObject(), path));
         }
-        return new GridRecipeDocument(new JsonObject(), path);
+        return list;
+    }
+
+    public static void saveAll(Path target, List<GridRecipeDocument> recipes) throws IOException {
+        if (recipes == null || recipes.isEmpty()) return;
+        if (recipes.size() == 1) {
+            recipes.get(0).save(target);
+            return;
+        }
+        JsonArray arr = new JsonArray();
+        for (GridRecipeDocument doc : recipes) {
+            arr.add(doc.getRoot());
+            doc.filePath = target;
+        }
+        VsJson.write(target, arr);
     }
 
     public void save(Path target) throws IOException {

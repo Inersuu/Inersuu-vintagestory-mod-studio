@@ -75,7 +75,9 @@ public class TextureEntry
 		SwingUtilities.invokeLater(new Runnable() 
 	    {
 	      public void run() {
-	    	  watchService.stop();
+	    	  if (watchService != null) {
+	    		  watchService.stop();
+	    	  }
 	      }
 	    });
 	}

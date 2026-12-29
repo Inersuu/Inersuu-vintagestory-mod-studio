@@ -193,7 +193,7 @@ public class ItemVisualsTab extends JPanel {
             return;
         }
         ModelCreator.Instance.LoadFile(resolved.toString());
-        ModelCreator.Instance.toFront();
+        ModelCreator.Instance.switchToModelCreator();
     }
 
     private void useCurrent3DShape() {

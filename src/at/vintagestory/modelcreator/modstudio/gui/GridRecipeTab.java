@@ -1,6 +1,7 @@
 package at.vintagestory.modelcreator.modstudio.gui;
 
 import at.vintagestory.modelcreator.modstudio.I18n;
+import at.vintagestory.modelcreator.modstudio.catalog.ModAssetCatalog;
 import at.vintagestory.modelcreator.modstudio.items.ItemDocument;
 import at.vintagestory.modelcreator.modstudio.project.ModWorkspace;
 import at.vintagestory.modelcreator.modstudio.recipes.GridRecipeDocument;
@@ -9,6 +10,7 @@ import javax.swing.*;
 import java.awt.*;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -19,8 +21,10 @@ public class GridRecipeTab extends JPanel {
     private final Supplier<ModWorkspace> workspaceSupplier;
     private final Supplier<ItemDocument> activeItemSupplier;
     private final Runnable onWorkspaceChanged;
+    private Consumer<ModAssetCatalog.CatalogEntry> onExternalAssetPicked;
 
     private final JTextField fileNameField = new JTextField("custom_recipe", 18);
+    private final JComboBox<String> variantSelector = new JComboBox<>();
     private final JTextField[][] cells = new JTextField[3][3];
     private final JCheckBox shapelessCheck = new JCheckBox("shapeless");
     private final JComboBox<String> outputTypeCombo = new JComboBox<>(new String[]{"item", "block"});
@@ -29,7 +33,10 @@ public class GridRecipeTab extends JPanel {
     private final JTextArea previewArea = new JTextArea(10, 36);
     private final JPanel gridWrapper;
 
-    private GridRecipeDocument currentRecipe = new GridRecipeDocument();
+    private java.util.List<GridRecipeDocument> recipeVariants = new java.util.ArrayList<>(java.util.List.of(new GridRecipeDocument()));
+    private int activeVariantIndex = 0;
+    private GridRecipeDocument currentRecipe = recipeVariants.get(0);
+    private boolean loading = false;
 
     public GridRecipeTab(
             Supplier<ModWorkspace> workspaceSupplier,
@@ -47,6 +54,18 @@ public class GridRecipeTab extends JPanel {
         top.add(new JLabel(I18n.pick("Файл рецепта:", "Recipe File:")));
         top.add(fileNameField);
         top.add(new JLabel(".json"));
+        variantSelector.setVisible(false);
+        variantSelector.addActionListener(e -> {
+            if (!loading) {
+                int idx = variantSelector.getSelectedIndex();
+                if (idx >= 0 && idx < recipeVariants.size()) {
+                    activeVariantIndex = idx;
+                    currentRecipe = recipeVariants.get(idx);
+                    populateUiFromCurrentRecipe();
+                }
+            }
+        });
+        top.add(variantSelector);
         top.add(shapelessCheck);
 
         JButton useItemOutBtn = new JButton(I18n.pick("Текущий предмет на выход", "Use Active Item as Output"));
@@ -67,13 +86,23 @@ public class GridRecipeTab extends JPanel {
         for (int r = 0; r < 3; r++) {
             for (int c = 0; c < 3; c++) {
                 JTextField tf = new JTextField(14);
-                tf.setToolTipText(I18n.pick("Пусто = нет ингредиента; префикс block: для блока", "Empty = blank slot; prefix block: for blocks"));
+                tf.setToolTipText(I18n.pick("Начните ввод для автопоиска (ваниль + моды); префикс block: для блока", "Type to search vanilla & mod items/blocks; block: prefix for blocks"));
                 tf.getDocument().addDocumentListener(SimpleDocListener.of(this::rebuildPreview));
+                AssetAutoComplete.attach(tf, true, entry -> {
+                    rebuildPreview();
+                    if (onExternalAssetPicked != null) onExternalAssetPicked.accept(entry);
+                });
                 cells[r][c] = tf;
                 gridPanel.add(tf);
             }
         }
         gridWrapper.add(gridPanel, BorderLayout.CENTER);
+
+        AssetAutoComplete.attach(outputCodeField, false, entry -> {
+            outputTypeCombo.setSelectedItem(entry.type());
+            rebuildPreview();
+            if (onExternalAssetPicked != null) onExternalAssetPicked.accept(entry);
+        });
 
         JPanel outputRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         outputRow.setBorder(BorderFactory.createTitledBorder(I18n.pick("Результат крафта (output)", "Output")));
@@ -124,16 +153,55 @@ public class GridRecipeTab extends JPanel {
         rebuildPreview();
     }
 
+    public void setOnExternalAssetPicked(Consumer<ModAssetCatalog.CatalogEntry> callback) {
+        this.onExternalAssetPicked = callback;
+    }
+
     public JComponent getGridComponent() {
         return gridWrapper;
     }
 
     public void loadRecipeFile(Path file) {
         try {
-            currentRecipe = GridRecipeDocument.load(file);
-            String name = file.getFileName().toString();
-            if (name.endsWith(".json")) name = name.substring(0, name.length() - 5);
-            fileNameField.setText(name);
+            recipeVariants = GridRecipeDocument.loadAll(file);
+            activeVariantIndex = 0;
+            currentRecipe = recipeVariants.get(0);
+
+            ModWorkspace ws = workspaceSupplier.get();
+            String relName;
+            if (ws != null) {
+                relName = ws.toAssetPath(file, ws.getGridRecipesDir(), ".json");
+            } else {
+                relName = file.getFileName().toString();
+                if (relName.endsWith(".json")) relName = relName.substring(0, relName.length() - 5);
+            }
+
+            loading = true;
+            try {
+                fileNameField.setText(relName);
+                variantSelector.removeAllItems();
+                if (recipeVariants.size() > 1) {
+                    for (int i = 0; i < recipeVariants.size(); i++) {
+                        variantSelector.addItem(I18n.pick("Вариант ", "Variant ") + (i + 1) + "/" + recipeVariants.size());
+                    }
+                    variantSelector.setSelectedIndex(0);
+                    variantSelector.setVisible(true);
+                } else {
+                    variantSelector.setVisible(false);
+                }
+            } finally {
+                loading = false;
+            }
+
+            populateUiFromCurrentRecipe();
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Failed to open recipe: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void populateUiFromCurrentRecipe() {
+        loading = true;
+        try {
             shapelessCheck.setSelected(currentRecipe.isShapeless());
             outputTypeCombo.setSelectedItem(currentRecipe.getOutputType());
             outputCodeField.setText(currentRecipe.getOutputCode());
@@ -145,13 +213,23 @@ public class GridRecipeTab extends JPanel {
                     cells[r][c].setText(grid[r][c] != null ? grid[r][c] : "");
                 }
             }
-            rebuildPreview();
-        } catch (Exception ex) {
-            JOptionPane.showMessageDialog(this, "Failed to open recipe: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+            previewArea.setText(currentRecipe.toPrettyJson());
+            previewArea.setCaretPosition(0);
+        } finally {
+            loading = false;
         }
     }
 
+    public String getCellText(int r, int c) {
+        return cells[r][c].getText();
+    }
+
+    public String getOutputCodeText() {
+        return outputCodeField.getText();
+    }
+
     private void rebuildPreview() {
+        if (loading) return;
         String[][] grid = new String[3][3];
         for (int r = 0; r < 3; r++) {
             for (int c = 0; c < 3; c++) {
@@ -180,7 +258,7 @@ public class GridRecipeTab extends JPanel {
         if (name.isBlank()) name = "recipe";
         Path target = ws.getGridRecipesDir().resolve(name + ".json");
         try {
-            currentRecipe.save(target);
+            GridRecipeDocument.saveAll(target, recipeVariants);
             if (onWorkspaceChanged != null) onWorkspaceChanged.run();
             JOptionPane.showMessageDialog(this, I18n.pick("Рецепт сохранён: ", "Recipe saved: ") + target.getFileName());
         } catch (Exception ex) {
