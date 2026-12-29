@@ -5,7 +5,10 @@ import at.vintagestory.modelcreator.model.Element;
 import at.vintagestory.modelcreator.modstudio.blocks.BlockDocument;
 import at.vintagestory.modelcreator.modstudio.blocks.BlockPresets;
 import at.vintagestory.modelcreator.modstudio.catalog.ModAssetCatalog;
+import at.vintagestory.modelcreator.modstudio.climate.WeatherClimateDocument;
 import at.vintagestory.modelcreator.modstudio.codegen.CSharpScaffoldGenerator;
+import at.vintagestory.modelcreator.modstudio.configs.CharacterClassTraitDocument;
+import at.vintagestory.modelcreator.modstudio.configs.ModConfigsDocument;
 import at.vintagestory.modelcreator.modstudio.gui.BlockEditorTab;
 import at.vintagestory.modelcreator.modstudio.gui.CSharpStudioTab;
 import at.vintagestory.modelcreator.modstudio.gui.EntitiesWorldgenTab;
@@ -32,8 +35,13 @@ import at.vintagestory.modelcreator.modstudio.items.ItemDocument;
 import at.vintagestory.modelcreator.modstudio.items.ItemPresets;
 import at.vintagestory.modelcreator.modstudio.items.ModValidator;
 import at.vintagestory.modelcreator.modstudio.items.TransformSpec;
+import at.vintagestory.modelcreator.modstudio.items.VariantMatrixHelper;
 import at.vintagestory.modelcreator.modstudio.json.VsJson;
 import at.vintagestory.modelcreator.modstudio.lang.LangManager;
+import at.vintagestory.modelcreator.modstudio.media.GlobalLangDocument;
+import at.vintagestory.modelcreator.modstudio.narrative.DialogueActivityDocument;
+import at.vintagestory.modelcreator.modstudio.narrative.HandbookLoreDocument;
+import at.vintagestory.modelcreator.modstudio.narrative.TradeListDocument;
 import at.vintagestory.modelcreator.modstudio.patches.PatchDocument;
 import at.vintagestory.modelcreator.modstudio.project.ModExporter;
 import at.vintagestory.modelcreator.modstudio.project.ModWorkspace;
@@ -42,7 +50,12 @@ import at.vintagestory.modelcreator.modstudio.recipes.BarrelRecipeDocument;
 import at.vintagestory.modelcreator.modstudio.recipes.CookingRecipeDocument;
 import at.vintagestory.modelcreator.modstudio.recipes.GridRecipeDocument;
 import at.vintagestory.modelcreator.modstudio.recipes.VoxelRecipeDocument;
+import at.vintagestory.modelcreator.modstudio.shapes.ShapeAnimationDocument;
+import at.vintagestory.modelcreator.modstudio.shapes.SpriteToShapeExtruder;
 import at.vintagestory.modelcreator.modstudio.util.ElementMirrorUtil;
+import at.vintagestory.modelcreator.modstudio.world.EntityAiTaskHelper;
+import at.vintagestory.modelcreator.modstudio.world.TreeStructureWorldDocument;
+import at.vintagestory.modelcreator.modstudio.world.WorldPropertyDocument;
 import at.vintagestory.modelcreator.modstudio.world.EntityDocument;
 import at.vintagestory.modelcreator.modstudio.world.WorldgenDocument;
 import com.google.gson.JsonObject;
@@ -948,7 +961,7 @@ class ModStudioCoreTest {
         javax.swing.SwingUtilities.invokeAndWait(() -> {
             ModStudioFrame studio = ModStudioFrame.getOrCreatePanel();
             int tabCount = studio.getTabCount();
-            assertEquals(18, tabCount, "VS Mod Studio should have 18 tabs");
+            assertEquals(26, tabCount, "VS Mod Studio should have 26 tabs");
 
             List<TutorialStep> steps = studio.buildTutorialSteps();
             assertTrue(steps.size() >= 50, "Expected at least 50 tutorial steps, got " + steps.size());
@@ -979,14 +992,180 @@ class ModStudioCoreTest {
                 assertTrue(coveredTabs.contains(t), "Tab index " + t + " is not covered by tutorial steps");
             }
 
-            // Also verify overlay handles first & last step navigation cleanly
+            // Also verify overlay handles first & last step navigation, chapters, and instant text cleanly
             TutorialOverlayPanel overlay = studio.getTutorialOverlay();
             assertEquals(steps.size(), overlay.getStepCount());
+            assertEquals(5, studio.getSectionCount(), "Expected 5 grouped workspace sections");
+            assertEquals(6, overlay.getChapters().size(), "Expected 6 tutorial chapters");
+            overlay.jumpToChapter(3);
+            assertEquals(overlay.getChapters().get(3).startStepIndex(), overlay.getCurrentStepIndex());
+            overlay.setInstantTextEnabled(true);
+            assertTrue(overlay.isInstantTextEnabled());
             overlay.goToStep(0);
             assertEquals(0, overlay.getCurrentStepIndex());
             overlay.goToStep(steps.size() - 1);
             assertEquals(steps.size() - 1, overlay.getCurrentStepIndex());
             overlay.stopAndClose();
         });
+    }
+
+    @Test
+    void zBufferOcclusionBeatsDrawOrderForTexturedAndSolidQuads() {
+        java.awt.image.BufferedImage fb = new java.awt.image.BufferedImage(32, 32, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        float[] zBuf = new float[32 * 32];
+        java.util.Arrays.fill(zBuf, Float.POSITIVE_INFINITY);
+
+        // Draw NEAR red quad first (z = 5.0)
+        double[] xs = {4, 28, 28, 4};
+        double[] ys = {4, 4, 28, 28};
+        double[] nearZ = {5.0, 5.0, 5.0, 5.0};
+        TexturedQuadRasterizer.drawSolidQuadZ(fb, zBuf, xs, ys, nearZ, 0xFFFF0000);
+
+        // Draw FAR blue textured quad second (z = 20.0) — Z-buffer must keep red in front!
+        java.awt.image.BufferedImage blueTex = new java.awt.image.BufferedImage(4, 4, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 4; y++) {
+            for (int x = 0; x < 4; x++) {
+                blueTex.setRGB(x, y, 0xFF0000FF);
+            }
+        }
+        double[] farZ = {20.0, 20.0, 20.0, 20.0};
+        double[] us = {0, 1, 1, 0};
+        double[] vs = {0, 0, 1, 1};
+        TexturedQuadRasterizer.drawTexturedQuadZ(fb, zBuf, xs, ys, farZ, us, vs, blueTex, 1.0f);
+
+        assertEquals(0xFFFF0000, fb.getRGB(16, 16), "Near quad must occlude far quad even when drawn first");
+
+        // Now draw an EVEN CLOSER blue textured quad (z = 2.0) — must overwrite red!
+        double[] closestZ = {2.0, 2.0, 2.0, 2.0};
+        TexturedQuadRasterizer.drawTexturedQuadZ(fb, zBuf, xs, ys, closestZ, us, vs, blueTex, 1.0f);
+        assertEquals(0xFF0000FF, fb.getRGB(16, 16), "Closer quad must overwrite farther quad");
+    }
+
+    @Test
+    void narrativeTradeAndDialogueDocumentsRoundTrip(@TempDir Path tempDir) throws Exception {
+        HandbookLoreDocument guide = HandbookLoreDocument.createHandbookGuide("testmod", "intro");
+        Path guidePath = tempDir.resolve("handbook-intro.json");
+        guide.save(guidePath);
+        HandbookLoreDocument loadedGuide = HandbookLoreDocument.loadHandbook(guidePath);
+        assertEquals(HandbookLoreDocument.Kind.HANDBOOK, loadedGuide.getKind());
+        assertTrue(loadedGuide.getRoot().has("pageCode"));
+
+        HandbookLoreDocument scroll = HandbookLoreDocument.createLoreScroll("testmod", "chronicle", "villager");
+        Path scrollPath = tempDir.resolve("lore-chronicle.json");
+        scroll.save(scrollPath);
+        HandbookLoreDocument loadedScroll = HandbookLoreDocument.loadLore(scrollPath);
+        assertEquals(HandbookLoreDocument.Kind.LORE, loadedScroll.getKind());
+        assertTrue(loadedScroll.getRoot().has("pieces"));
+
+        TradeListDocument trader = TradeListDocument.createTraderPreset();
+        Path traderPath = tempDir.resolve("trader-custom.json");
+        trader.save(traderPath);
+        TradeListDocument loadedTrader = TradeListDocument.load(traderPath);
+        assertTrue(loadedTrader.getRoot().has("selling"));
+        assertTrue(loadedTrader.getRoot().has("money"));
+
+        DialogueActivityDocument dlg = DialogueActivityDocument.createTraderDialogue("blacksmith");
+        Path dlgPath = tempDir.resolve("blacksmith.json");
+        dlg.save(dlgPath);
+        DialogueActivityDocument loadedDlg = DialogueActivityDocument.loadDialogue(dlgPath);
+        assertEquals(DialogueActivityDocument.Kind.DIALOGUE, loadedDlg.getKind());
+        assertTrue(loadedDlg.getRoot().has("components"));
+    }
+
+    @Test
+    void gameConfigsAndWeatherClimateDocumentsRoundTrip(@TempDir Path tempDir) throws Exception {
+        CharacterClassTraitDocument classes = CharacterClassTraitDocument.createDefaultCharacterClasses();
+        Path clsPath = tempDir.resolve("characterclasses.json");
+        classes.save(clsPath);
+        assertTrue(VsJson.read(clsPath).isJsonArray(), "characterclasses.json must be a JSON array");
+        assertEquals(CharacterClassTraitDocument.Kind.CHARACTER_CLASSES,
+                CharacterClassTraitDocument.loadCharacterClasses(clsPath).getKind());
+
+        CharacterClassTraitDocument traits = CharacterClassTraitDocument.createDefaultTraits();
+        Path trPath = tempDir.resolve("traits.json");
+        traits.save(trPath);
+        assertTrue(VsJson.read(trPath).isJsonArray(), "traits.json must be a JSON array");
+        assertEquals(CharacterClassTraitDocument.Kind.TRAITS,
+                CharacterClassTraitDocument.loadTraits(trPath).getKind());
+
+        ModConfigsDocument tabsCfg = ModConfigsDocument.createDefault(ModConfigsDocument.ConfigType.CREATIVE_TABS);
+        Path tabsPath = tempDir.resolve("creativetabs.json");
+        tabsCfg.save(tabsPath);
+        assertTrue(VsJson.read(tabsPath).getAsJsonObject().has("tabConfigs"));
+
+        WeatherClimateDocument weather = WeatherClimateDocument.createWeatherPatternPreset();
+        Path wpPath = tempDir.resolve("clear.json");
+        weather.save(wpPath);
+        assertTrue(VsJson.read(wpPath).isJsonArray(), "weatherpatterns/*.json must be a JSON array");
+
+        WeatherClimateDocument wind = WeatherClimateDocument.createWindPatternPreset();
+        Path windPath = tempDir.resolve("breeze.json");
+        wind.save(windPath);
+        assertTrue(VsJson.read(windPath).isJsonArray(), "windpatterns/*.json must be a JSON array");
+    }
+
+    @Test
+    void advancedWorldgenAndWorldPropertyDocumentsRoundTrip(@TempDir Path tempDir) throws Exception {
+        WorldPropertyDocument prop = WorldPropertyDocument.createEmpty("customwood");
+        Path propPath = tempDir.resolve("customwood.json");
+        prop.save(propPath);
+        WorldPropertyDocument loadedProp = WorldPropertyDocument.load(propPath);
+        assertEquals("customwood", loadedProp.getCode());
+
+        TreeStructureWorldDocument tree = TreeStructureWorldDocument.createTreePreset();
+        Path treePath = tempDir.resolve("customoak.json");
+        tree.save(treePath);
+        TreeStructureWorldDocument loadedTree = TreeStructureWorldDocument.load(treePath);
+        assertEquals(TreeStructureWorldDocument.Kind.TREEGEN, loadedTree.getKind());
+
+        TreeStructureWorldDocument landform = TreeStructureWorldDocument.createLandformPreset();
+        Path lfPath = tempDir.resolve("landforms.json");
+        landform.save(lfPath);
+        TreeStructureWorldDocument loadedLf = TreeStructureWorldDocument.load(lfPath, TreeStructureWorldDocument.Kind.LANDFORMS);
+        assertEquals(TreeStructureWorldDocument.Kind.LANDFORMS, loadedLf.getKind());
+    }
+
+    @Test
+    void globalLangVariantMatrixEntityAiAndSpriteExtruderWorkCleanly(@TempDir Path tempDir) throws Exception {
+        // 1. GlobalLangDocument workspace scan
+        ModWorkspace ws = ModWorkspace.createNew(tempDir.resolve("langmod"), "langmod", "Lang Mod", "1.0.0", "desc", List.of("Tester"), "1.22.0");
+        ItemDocument item = ItemPresets.create(ItemPresets.PresetType.MATERIAL_ORE, "testalloy", "langmod");
+        item.save(ws.getItemTypesDir().resolve("testalloy.json"));
+        GlobalLangDocument gLang = GlobalLangDocument.loadAndScan(ws);
+        gLang.syncMissingKeys(true);
+        assertTrue(gLang.hasKey("en", "item-testalloy"), "GlobalLangDocument should discover item-testalloy");
+
+        // 2. VariantMatrixHelper wildcard matching & expansion
+        assertTrue(VariantMatrixHelper.matchesVsPattern("ingot-copper", "*-copper"));
+        assertFalse(VariantMatrixHelper.matchesVsPattern("ingot-iron", "*-copper"));
+        List<String> expanded = VariantMatrixHelper.expandVariants(item);
+        assertFalse(expanded.isEmpty());
+
+        // 3. EntityAiTaskHelper round-trip
+        var entity = new at.vintagestory.modelcreator.modstudio.world.EntityDocument();
+        EntityAiTaskHelper.AiTaskEntry task = EntityAiTaskHelper.createTemplate("wander");
+        EntityAiTaskHelper.writeTasks(entity, List.of(task));
+        List<EntityAiTaskHelper.AiTaskEntry> readBack = EntityAiTaskHelper.readTasks(entity);
+        assertEquals(1, readBack.size());
+        assertEquals("wander", readBack.get(0).getCode());
+
+        // 4. ShapeAnimationDocument lossless load
+        ShapeAnimationDocument animDoc = ShapeAnimationDocument.createEmpty();
+        Path animPath = tempDir.resolve("animshape.json");
+        animDoc.save(animPath);
+        assertNotNull(ShapeAnimationDocument.load(animPath));
+
+        // 5. SpriteToShapeExtruder greedy-meshing produces valid VS shape JSON
+        java.awt.image.BufferedImage sprite = new java.awt.image.BufferedImage(16, 16, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        for (int y = 4; y < 12; y++) {
+            for (int x = 6; x < 10; x++) {
+                sprite.setRGB(x, y, 0xFFCC9344);
+            }
+        }
+        SpriteToShapeExtruder.ExtrudeResult result = SpriteToShapeExtruder.extrude(sprite);
+        assertNotNull(result);
+        assertTrue(result.getElementCount() >= 1 && result.getElementCount() < 32,
+                "Greedy meshing should merge the 4x8 solid rectangle into 1 element, got " + result.getElementCount());
+        assertTrue(result.getShapeJson().has("elements"));
     }
 }

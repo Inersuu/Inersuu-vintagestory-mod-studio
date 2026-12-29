@@ -70,11 +70,7 @@ public class TextureStudioTab extends JPanel {
     private static final int BRI_MAX = 100;
 
     private static final int MAX_UNDO = 30;
-    private static final int CANVAS_PADDING = 16;
-
-    private static final Color CHECKER_DARK = new Color(0x36, 0x31, 0x2C);
-    private static final Color CHECKER_LIGHT = new Color(0x4B, 0x45, 0x3E);
-    private static final ImageIcon PLACEHOLDER_THUMB = createPlaceholderThumb();
+    private static final ImageIcon PLACEHOLDER_THUMB = TexturePixelUtil.createPlaceholderThumb();
 
     private static final MaterialSwatch[] VS_PALETTE = {
             new MaterialSwatch("Медь", "Copper", new Color(0xC8, 0x6D, 0x3B)),
@@ -134,7 +130,24 @@ public class TextureStudioTab extends JPanel {
     private final JLabel zoomLabel = new JLabel(ZOOM_DEFAULT + "x");
     private final JButton undoBtn = new JButton(I18n.pick("Отмена", "Undo"));
 
-    private final PixelCanvas pixelCanvas = new PixelCanvas();
+    private final TexturePixelCanvas pixelCanvas = new TexturePixelCanvas(new TexturePixelCanvas.Host() {
+        @Override public BufferedImage getDisplayImage() { return getCurrentImage(); }
+        @Override public int getZoom() { return zoom; }
+        @Override public void requestZoomDelta(int delta) { setZoom(zoom + delta); }
+        @Override public boolean isShowGrid() { return showGrid; }
+        @Override public int getBrushFootprintSize() {
+            return (activeTool == Tool.PENCIL || activeTool == Tool.ERASER)
+                    ? TexturePixelUtil.clamp(brushSize, BRUSH_MIN, BRUSH_MAX)
+                    : 1;
+        }
+        @Override public void onPrimaryPress(int px, int py) { handleCanvasPrimaryPress(px, py); }
+        @Override public void onPrimaryDrag(int fromX, int fromY, int toX, int toY) { handleCanvasPrimaryDrag(fromX, fromY, toX, toY); }
+        @Override public void onSecondaryPick(int px, int py) {
+            pickColorAt(px, py);
+            updateStatusBar(px, py);
+        }
+        @Override public void onHoverChanged(int px, int py) { updateStatusBar(px, py); }
+    });
     private final JPanel colorPreviewBox = new JPanel();
     private final JLabel colorHexLabel = new JLabel();
     private final JLabel statusLabel = new JLabel();
@@ -1000,7 +1013,7 @@ public class TextureStudioTab extends JPanel {
         if (h == 0 && s == 0 && b == 0) {
             previewImage = null;
         } else {
-            previewImage = applyHsbTransform(workingImage, h, s, b);
+            previewImage = TexturePixelUtil.applyHsbTransform(workingImage, h, s, b);
         }
         updateHsbControlsState();
         pixelCanvas.repaint();
@@ -1013,7 +1026,7 @@ public class TextureStudioTab extends JPanel {
         pushUndoSnapshot();
         workingImage = previewImage != null
                 ? previewImage
-                : applyHsbTransform(workingImage, getClampedHue(), getClampedSat(), getClampedBri());
+                : TexturePixelUtil.applyHsbTransform(workingImage, getClampedHue(), getClampedSat(), getClampedBri());
         previewImage = null;
         dirty = true;
         resetHsbSlidersSilent();
@@ -1055,165 +1068,52 @@ public class TextureStudioTab extends JPanel {
         resetHsbBtn.setEnabled(active);
     }
 
-    private static BufferedImage applyHsbTransform(BufferedImage src, int hueDeg, int satDelta, int briDelta) {
-        int w = src.getWidth();
-        int h = src.getHeight();
-        BufferedImage dst = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
-
-        float hueOffset = hueDeg / 360.0f;
-        float satOffset = satDelta / 100.0f;
-        float briOffset = briDelta / 100.0f;
-        float[] hsbBuf = new float[3];
-
-        int[] srcPixels = tryDirectIntBuffer(src, w, h);
-        int[] dstPixels = tryDirectIntBuffer(dst, w, h);
-
-        if (srcPixels != null && dstPixels != null) {
-            int len = w * h;
-            for (int i = 0; i < len; i++) {
-                int argb = srcPixels[i];
-                int a = (argb >>> 24) & 0xFF;
-                if (a == 0) {
-                    dstPixels[i] = 0;
-                    continue;
-                }
-                int r = (argb >>> 16) & 0xFF;
-                int g = (argb >>> 8) & 0xFF;
-                int b = argb & 0xFF;
-                Color.RGBtoHSB(r, g, b, hsbBuf);
-                float nh = (hsbBuf[0] + hueOffset) % 1.0f;
-                if (nh < 0.0f) nh += 1.0f;
-                float ns = clamp01(hsbBuf[1] + satOffset);
-                float nb = clamp01(hsbBuf[2] + briOffset);
-                int rgb = Color.HSBtoRGB(nh, ns, nb) & 0x00FFFFFF;
-                dstPixels[i] = (a << 24) | rgb;
-            }
-        } else {
-            for (int y = 0; y < h; y++) {
-                for (int x = 0; x < w; x++) {
-                    int argb = src.getRGB(x, y);
-                    int a = (argb >>> 24) & 0xFF;
-                    if (a == 0) {
-                        dst.setRGB(x, y, 0);
-                        continue;
-                    }
-                    int r = (argb >>> 16) & 0xFF;
-                    int g = (argb >>> 8) & 0xFF;
-                    int b = argb & 0xFF;
-                    Color.RGBtoHSB(r, g, b, hsbBuf);
-                    float nh = (hsbBuf[0] + hueOffset) % 1.0f;
-                    if (nh < 0.0f) nh += 1.0f;
-                    float ns = clamp01(hsbBuf[1] + satOffset);
-                    float nb = clamp01(hsbBuf[2] + briOffset);
-                    int rgb = Color.HSBtoRGB(nh, ns, nb) & 0x00FFFFFF;
-                    dst.setRGB(x, y, (a << 24) | rgb);
-                }
-            }
-        }
-        return dst;
-    }
-
-    private void paintBrushAt(int px, int py, int argb) {
-        int w = workingImage.getWidth();
-        int h = workingImage.getHeight();
-        int size = clamp(brushSize, BRUSH_MIN, BRUSH_MAX);
-        int start = -(size - 1) / 2;
-        for (int dy = 0; dy < size; dy++) {
-            int yy = py + start + dy;
-            if (yy < 0 || yy >= h) continue;
-            for (int dx = 0; dx < size; dx++) {
-                int xx = px + start + dx;
-                if (xx < 0 || xx >= w) continue;
-                workingImage.setRGB(xx, yy, argb);
-            }
-        }
-        dirty = true;
-    }
-
-    private void paintStrokeLine(int x0, int y0, int x1, int y1, int argb) {
-        int dx = Math.abs(x1 - x0);
-        int dy = Math.abs(y1 - y0);
-        int sx = x0 < x1 ? 1 : -1;
-        int sy = y0 < y1 ? 1 : -1;
-        int err = dx - dy;
-
-        int cx = x0;
-        int cy = y0;
-        while (true) {
-            paintBrushAt(cx, cy, argb);
-            if (cx == x1 && cy == y1) {
-                break;
-            }
-            int e2 = 2 * err;
-            if (e2 > -dy) {
-                err -= dy;
-                cx += sx;
-            }
-            if (e2 < dx) {
-                err += dx;
-                cy += sy;
-            }
-        }
-    }
-
-    private void floodFill(int startX, int startY, int fillArgb) {
-        int w = workingImage.getWidth();
-        int h = workingImage.getHeight();
-        if (startX < 0 || startX >= w || startY < 0 || startY >= h) {
+    private void handleCanvasPrimaryPress(int px, int py) {
+        if (activeTool == Tool.EYEDROPPER) {
+            pickColorAt(px, py);
+            updateStatusBar(px, py);
+            pixelCanvas.cancelStroke();
             return;
         }
-        int targetArgb = workingImage.getRGB(startX, startY);
-        if (targetArgb == fillArgb) {
+        if (hasPendingHsb()) {
+            applyHsbChanges();
+        }
+        if (activeTool == Tool.FLOOD_FILL) {
+            int fillArgb = 0xFF000000 | (currentColor.getRGB() & 0x00FFFFFF);
+            BufferedImage backup = TexturePixelUtil.copyImage(workingImage);
+            if (TexturePixelUtil.floodFill(workingImage, px, py, fillArgb)) {
+                pushUndoSnapshotDirect(backup);
+                dirty = true;
+            }
+            pixelCanvas.cancelStroke();
+            updateStatusBar(px, py);
             return;
         }
-
         pushUndoSnapshot();
-
-        boolean[] visited = new boolean[w * h];
-        Deque<Integer> queue = new ArrayDeque<>();
-        int startIdx = startY * w + startX;
-        visited[startIdx] = true;
-        queue.addLast(startIdx);
-
-        while (!queue.isEmpty()) {
-            int idx = queue.removeFirst();
-            int x = idx % w;
-            int y = idx / w;
-            workingImage.setRGB(x, y, fillArgb);
-
-            if (x > 0) {
-                int n = idx - 1;
-                if (!visited[n] && workingImage.getRGB(x - 1, y) == targetArgb) {
-                    visited[n] = true;
-                    queue.addLast(n);
-                }
-            }
-            if (x + 1 < w) {
-                int n = idx + 1;
-                if (!visited[n] && workingImage.getRGB(x + 1, y) == targetArgb) {
-                    visited[n] = true;
-                    queue.addLast(n);
-                }
-            }
-            if (y > 0) {
-                int n = idx - w;
-                if (!visited[n] && workingImage.getRGB(x, y - 1) == targetArgb) {
-                    visited[n] = true;
-                    queue.addLast(n);
-                }
-            }
-            if (y + 1 < h) {
-                int n = idx + w;
-                if (!visited[n] && workingImage.getRGB(x, y + 1) == targetArgb) {
-                    visited[n] = true;
-                    queue.addLast(n);
-                }
-            }
-        }
-
+        int argb = activeTool == Tool.ERASER
+                ? 0x00000000
+                : (0xFF000000 | (currentColor.getRGB() & 0x00FFFFFF));
+        TexturePixelUtil.paintBrushAt(workingImage, px, py, brushSize, argb);
         dirty = true;
-        updateStatusBar(startX, startY);
-        pixelCanvas.repaint();
+        updateStatusBar(px, py);
+    }
+
+    private void handleCanvasPrimaryDrag(int fromX, int fromY, int toX, int toY) {
+        int argb = activeTool == Tool.ERASER
+                ? 0x00000000
+                : (0xFF000000 | (currentColor.getRGB() & 0x00FFFFFF));
+        TexturePixelUtil.paintStrokeLine(workingImage, fromX, fromY, toX, toY, brushSize, argb);
+        dirty = true;
+        updateStatusBar(toX, toY);
+    }
+
+    private void pushUndoSnapshotDirect(BufferedImage snapshot) {
+        if (snapshot == null) return;
+        undoStack.push(snapshot);
+        while (undoStack.size() > MAX_UNDO) {
+            undoStack.removeLast();
+        }
+        updateUndoButtonState();
     }
 
     private void pickColorAt(int px, int py) {
@@ -1276,249 +1176,6 @@ public class TextureStudioTab extends JPanel {
         return file.getFileName().toString();
     }
 
-    // -------------------------------------------------------------------------
-    // Pixel-Art Canvas Component
-    // -------------------------------------------------------------------------
-
-    private final class PixelCanvas extends JPanel {
-        private int hoverX = -1;
-        private int hoverY = -1;
-        private int lastDrawX = -1;
-        private int lastDrawY = -1;
-        private boolean strokeActive = false;
-
-        PixelCanvas() {
-            setOpaque(true);
-            setBackground(VsTheme.BG_INPUT);
-            setCursor(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
-
-            MouseAdapter mouseHandler = new MouseAdapter() {
-                @Override
-                public void mousePressed(MouseEvent e) {
-                    Point p = screenToPixel(e.getPoint());
-                    if (p == null) return;
-
-                    // Right-click always works as a quick eyedropper
-                    if (SwingUtilities.isRightMouseButton(e)) {
-                        pickColorAt(p.x, p.y);
-                        updateStatusBar(p.x, p.y);
-                        return;
-                    }
-                    if (!SwingUtilities.isLeftMouseButton(e)) {
-                        return;
-                    }
-
-                    if (activeTool == Tool.EYEDROPPER) {
-                        pickColorAt(p.x, p.y);
-                        updateStatusBar(p.x, p.y);
-                        return;
-                    }
-
-                    // Bake live HSB preview before mutating pixels so edits match what user sees
-                    if (hasPendingHsb()) {
-                        applyHsbChanges();
-                    }
-
-                    if (activeTool == Tool.FLOOD_FILL) {
-                        int fillArgb = 0xFF000000 | (currentColor.getRGB() & 0x00FFFFFF);
-                        floodFill(p.x, p.y, fillArgb);
-                        return;
-                    }
-
-                    // Pencil or Eraser stroke start
-                    pushUndoSnapshot();
-                    strokeActive = true;
-                    lastDrawX = p.x;
-                    lastDrawY = p.y;
-                    int argb = activeTool == Tool.ERASER
-                            ? 0x00000000
-                            : (0xFF000000 | (currentColor.getRGB() & 0x00FFFFFF));
-                    paintBrushAt(p.x, p.y, argb);
-                    updateStatusBar(p.x, p.y);
-                    repaint();
-                }
-
-                @Override
-                public void mouseDragged(MouseEvent e) {
-                    Point p = screenToPixel(e.getPoint());
-                    hoverX = p != null ? p.x : -1;
-                    hoverY = p != null ? p.y : -1;
-
-                    if (SwingUtilities.isRightMouseButton(e) && p != null) {
-                        pickColorAt(p.x, p.y);
-                        updateStatusBar(p.x, p.y);
-                        repaint();
-                        return;
-                    }
-                    if (!strokeActive || p == null) {
-                        updateStatusBar(hoverX, hoverY);
-                        repaint();
-                        return;
-                    }
-                    int argb = activeTool == Tool.ERASER
-                            ? 0x00000000
-                            : (0xFF000000 | (currentColor.getRGB() & 0x00FFFFFF));
-                    paintStrokeLine(lastDrawX, lastDrawY, p.x, p.y, argb);
-                    lastDrawX = p.x;
-                    lastDrawY = p.y;
-                    updateStatusBar(p.x, p.y);
-                    repaint();
-                }
-
-                @Override
-                public void mouseReleased(MouseEvent e) {
-                    strokeActive = false;
-                    lastDrawX = -1;
-                    lastDrawY = -1;
-                }
-
-                @Override
-                public void mouseMoved(MouseEvent e) {
-                    Point p = screenToPixel(e.getPoint());
-                    int nx = p != null ? p.x : -1;
-                    int ny = p != null ? p.y : -1;
-                    if (nx != hoverX || ny != hoverY) {
-                        hoverX = nx;
-                        hoverY = ny;
-                        updateStatusBar(hoverX, hoverY);
-                        repaint();
-                    }
-                }
-
-                @Override
-                public void mouseExited(MouseEvent e) {
-                    hoverX = -1;
-                    hoverY = -1;
-                    updateStatusBar(-1, -1);
-                    repaint();
-                }
-            };
-
-            addMouseListener(mouseHandler);
-            addMouseMotionListener(mouseHandler);
-            addMouseWheelListener(e -> {
-                int step = e.getWheelRotation() < 0 ? 1 : -1;
-                if (zoom >= 12) {
-                    step *= 2;
-                }
-                setZoom(zoom + step);
-                e.consume();
-            });
-        }
-
-        @Override
-        public Dimension getPreferredSize() {
-            BufferedImage img = getCurrentImage();
-            if (img == null) {
-                return new Dimension(256, 256);
-            }
-            return new Dimension(
-                    img.getWidth() * zoom + CANVAS_PADDING * 2,
-                    img.getHeight() * zoom + CANVAS_PADDING * 2
-            );
-        }
-
-        private Point getDrawOrigin(BufferedImage img) {
-            int drawW = img.getWidth() * zoom;
-            int drawH = img.getHeight() * zoom;
-            int ox = Math.max(CANVAS_PADDING, (getWidth() - drawW) / 2);
-            int oy = Math.max(CANVAS_PADDING, (getHeight() - drawH) / 2);
-            return new Point(ox, oy);
-        }
-
-        private Point screenToPixel(Point pt) {
-            BufferedImage img = getCurrentImage();
-            if (img == null || pt == null) {
-                return null;
-            }
-            Point origin = getDrawOrigin(img);
-            int rx = pt.x - origin.x;
-            int ry = pt.y - origin.y;
-            if (rx < 0 || ry < 0) {
-                return null;
-            }
-            int px = rx / zoom;
-            int py = ry / zoom;
-            if (px < 0 || px >= img.getWidth() || py < 0 || py >= img.getHeight()) {
-                return null;
-            }
-            return new Point(px, py);
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            super.paintComponent(g);
-            BufferedImage img = getCurrentImage();
-            if (img == null) {
-                return;
-            }
-
-            Graphics2D g2 = (Graphics2D) g.create();
-            try {
-                int imgW = img.getWidth();
-                int imgH = img.getHeight();
-                int drawW = imgW * zoom;
-                int drawH = imgH * zoom;
-                Point origin = getDrawOrigin(img);
-                int ox = origin.x;
-                int oy = origin.y;
-
-                // Checkerboard transparency backdrop clipped cleanly to image bounds
-                Shape prevClip = g2.getClip();
-                g2.clipRect(ox, oy, drawW, drawH);
-                int tile = Math.max(6, zoom >= 12 ? zoom / 2 : 8);
-                for (int y = 0; y < drawH; y += tile) {
-                    int row = y / tile;
-                    for (int x = 0; x < drawW; x += tile) {
-                        int col = x / tile;
-                        g2.setColor(((row + col) & 1) == 0 ? CHECKER_LIGHT : CHECKER_DARK);
-                        g2.fillRect(ox + x, oy + y, tile, tile);
-                    }
-                }
-
-                // Crisp nearest-neighbor pixel rendering
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_OFF);
-                g2.drawImage(img, ox, oy, drawW, drawH, null);
-
-                // Toggleable pixel grid overlay
-                if (showGrid && zoom >= 4) {
-                    g2.setColor(new Color(255, 255, 255, 36));
-                    for (int x = 1; x < imgW; x++) {
-                        int gx = ox + x * zoom;
-                        g2.drawLine(gx, oy, gx, oy + drawH);
-                    }
-                    for (int y = 1; y < imgH; y++) {
-                        int gy = oy + y * zoom;
-                        g2.drawLine(ox, gy, ox + drawW, gy);
-                    }
-                }
-
-                // Hover cursor footprint
-                if (hoverX >= 0 && hoverX < imgW && hoverY >= 0 && hoverY < imgH) {
-                    int size = (activeTool == Tool.PENCIL || activeTool == Tool.ERASER)
-                            ? clamp(brushSize, BRUSH_MIN, BRUSH_MAX)
-                            : 1;
-                    int start = -(size - 1) / 2;
-                    int hx = ox + (hoverX + start) * zoom;
-                    int hy = oy + (hoverY + start) * zoom;
-                    int hw = size * zoom;
-                    int hh = size * zoom;
-                    g2.setColor(VsTheme.ACCENT_BRIGHT);
-                    g2.drawRect(hx, hy, hw - 1, hh - 1);
-                }
-
-                g2.setClip(prevClip);
-
-                // Crisp outer border around texture frame
-                g2.setColor(VsTheme.BORDER);
-                g2.drawRect(ox - 1, oy - 1, drawW + 1, drawH + 1);
-            } finally {
-                g2.dispose();
-            }
-        }
-    }
-
     private boolean confirmDiscardOrSaveDirty() {
         String fileName = currentFile != null ? currentFile.getFileName().toString() : I18n.pick("текстура", "texture");
         int choice = JOptionPane.showConfirmDialog(
@@ -1570,7 +1227,7 @@ public class TextureStudioTab extends JPanel {
             }
             if (thumbLoading.add(path)) {
                 THUMB_EXECUTOR.submit(() -> {
-                    ImageIcon rendered = renderThumbnailOffEdt(path);
+                    ImageIcon rendered = TexturePixelUtil.renderThumbnailOffEdt(path);
                     thumbCache.put(path, rendered != null ? rendered : PLACEHOLDER_THUMB);
                     thumbLoading.remove(path);
                     SwingUtilities.invokeLater(textureList::repaint);
@@ -1580,111 +1237,23 @@ public class TextureStudioTab extends JPanel {
         }
     }
 
-    private static ImageIcon renderThumbnailOffEdt(Path path) {
-        try {
-            BufferedImage src = ImageIO.read(path.toFile());
-            if (src == null) {
-                return null;
-            }
-            BufferedImage thumb = new BufferedImage(22, 22, BufferedImage.TYPE_INT_ARGB);
-            Graphics2D g2 = thumb.createGraphics();
-            try {
-                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-                drawThumbChecker(g2);
-                g2.drawImage(src, 0, 0, 22, 22, null);
-                g2.setColor(VsTheme.BORDER);
-                g2.drawRect(0, 0, 21, 21);
-            } finally {
-                g2.dispose();
-            }
-            return new ImageIcon(thumb);
-        } catch (Exception ignored) {
-            return null;
-        }
-    }
-
-    private static ImageIcon createPlaceholderThumb() {
-        BufferedImage thumb = new BufferedImage(22, 22, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g2 = thumb.createGraphics();
-        try {
-            drawThumbChecker(g2);
-            g2.setColor(VsTheme.BORDER);
-            g2.drawRect(0, 0, 21, 21);
-        } finally {
-            g2.dispose();
-        }
-        return new ImageIcon(thumb);
-    }
-
-    private static void drawThumbChecker(Graphics2D g2) {
-        g2.setColor(CHECKER_DARK);
-        g2.fillRect(0, 0, 22, 22);
-        g2.setColor(CHECKER_LIGHT);
-        for (int y = 0; y < 22; y += 6) {
-            for (int x = 0; x < 22; x += 6) {
-                if (((x / 6 + y / 6) & 1) == 0) {
-                    g2.fillRect(x, y, 6, 6);
-                }
-            }
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Utility Helpers
-    // -------------------------------------------------------------------------
-
     private static BufferedImage createBlankImage(int width, int height) {
-        return new BufferedImage(Math.max(1, width), Math.max(1, height), BufferedImage.TYPE_INT_ARGB);
+        return TexturePixelUtil.createBlankImage(width, height);
     }
 
     private static BufferedImage toArgbImage(BufferedImage src) {
-        if (src.getType() == BufferedImage.TYPE_INT_ARGB) {
-            return copyImage(src);
-        }
-        BufferedImage copy = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g2 = copy.createGraphics();
-        try {
-            g2.setComposite(AlphaComposite.Src);
-            g2.drawImage(src, 0, 0, null);
-        } finally {
-            g2.dispose();
-        }
-        return copy;
+        return TexturePixelUtil.toArgbImage(src);
     }
 
     private static BufferedImage copyImage(BufferedImage src) {
-        BufferedImage copy = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g2 = copy.createGraphics();
-        try {
-            g2.setComposite(AlphaComposite.Src);
-            g2.drawImage(src, 0, 0, null);
-        } finally {
-            g2.dispose();
-        }
-        return copy;
-    }
-
-    private static int[] tryDirectIntBuffer(BufferedImage img, int w, int h) {
-        if (img.getType() != BufferedImage.TYPE_INT_ARGB) {
-            return null;
-        }
-        if (img.getRaster().getDataBuffer() instanceof DataBufferInt dbi
-                && dbi.getOffset() == 0
-                && dbi.getData().length >= w * h) {
-            return dbi.getData();
-        }
-        return null;
+        return TexturePixelUtil.copyImage(src);
     }
 
     private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(max, value));
-    }
-
-    private static float clamp01(float value) {
-        return Math.max(0.0f, Math.min(1.0f, value));
+        return TexturePixelUtil.clamp(value, min, max);
     }
 
     private static String toHex(Color c) {
-        return String.format("#%02X%02X%02X", c.getRed(), c.getGreen(), c.getBlue());
+        return TexturePixelUtil.toHex(c);
     }
 }

@@ -1,8 +1,13 @@
 package at.vintagestory.modelcreator.modstudio.items;
 
 import at.vintagestory.modelcreator.modstudio.blocks.BlockDocument;
+import at.vintagestory.modelcreator.modstudio.climate.WeatherClimateDocument;
+import at.vintagestory.modelcreator.modstudio.configs.CharacterClassTraitDocument;
 import at.vintagestory.modelcreator.modstudio.json.VsJson;
 import at.vintagestory.modelcreator.modstudio.lang.LangManager;
+import at.vintagestory.modelcreator.modstudio.narrative.DialogueActivityDocument;
+import at.vintagestory.modelcreator.modstudio.narrative.HandbookLoreDocument;
+import at.vintagestory.modelcreator.modstudio.narrative.TradeListDocument;
 import at.vintagestory.modelcreator.modstudio.patches.PatchDocument;
 import at.vintagestory.modelcreator.modstudio.project.ModInfo;
 import at.vintagestory.modelcreator.modstudio.project.ModWorkspace;
@@ -11,7 +16,10 @@ import at.vintagestory.modelcreator.modstudio.recipes.BarrelRecipeDocument;
 import at.vintagestory.modelcreator.modstudio.recipes.CookingRecipeDocument;
 import at.vintagestory.modelcreator.modstudio.recipes.GridRecipeDocument;
 import at.vintagestory.modelcreator.modstudio.recipes.VoxelRecipeDocument;
+import at.vintagestory.modelcreator.modstudio.shapes.ShapeAnimationDocument;
 import at.vintagestory.modelcreator.modstudio.world.EntityDocument;
+import at.vintagestory.modelcreator.modstudio.world.TreeStructureWorldDocument;
+import at.vintagestory.modelcreator.modstudio.world.WorldPropertyDocument;
 import at.vintagestory.modelcreator.modstudio.world.WorldgenDocument;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -112,7 +120,236 @@ public class ModValidator {
             validateBlockPatchFile(p, ws.getRootDir().relativize(p).toString().replace('\\', '/'), issues);
         }
 
+        // Narrative, Trade, Dialogue & Activities
+        for (Path p : ws.listHandbookFiles()) {
+            validateHandbookFile(p, ws.getRootDir().relativize(p).toString().replace('\\', '/'), issues);
+        }
+        for (Path p : ws.listLoreFiles()) {
+            validateLoreFile(p, ws.getRootDir().relativize(p).toString().replace('\\', '/'), issues);
+        }
+        for (Path p : ws.listTradeListFiles()) {
+            validateTradeListFile(p, ws.getRootDir().relativize(p).toString().replace('\\', '/'), issues);
+        }
+        for (Path p : ws.listDialogueFiles()) {
+            validateDialogueFile(p, ws.getRootDir().relativize(p).toString().replace('\\', '/'), issues);
+        }
+
+        // Character classes & traits configs
+        Path classesFile = ws.getConfigDir().resolve("characterclasses.json");
+        if (Files.isRegularFile(classesFile)) {
+            validateCharacterClassesOrTraits(classesFile, ws.getRootDir().relativize(classesFile).toString().replace('\\', '/'),
+                    CharacterClassTraitDocument.Kind.CHARACTER_CLASSES, "Character Classes", issues);
+        }
+        Path traitsFile = ws.getConfigDir().resolve("traits.json");
+        if (Files.isRegularFile(traitsFile)) {
+            validateCharacterClassesOrTraits(traitsFile, ws.getRootDir().relativize(traitsFile).toString().replace('\\', '/'),
+                    CharacterClassTraitDocument.Kind.TRAITS, "Traits", issues);
+        }
+
+        // Weather patterns, events & wind patterns
+        for (Path p : ws.listWeatherPatternFiles()) {
+            validateWeatherArrayFile(p, ws.getRootDir().relativize(p).toString().replace('\\', '/'),
+                    WeatherClimateDocument.Kind.WEATHER_PATTERN, "Weather Pattern", issues);
+        }
+        for (Path p : ws.listWeatherEventFiles()) {
+            validateWeatherArrayFile(p, ws.getRootDir().relativize(p).toString().replace('\\', '/'),
+                    WeatherClimateDocument.Kind.WEATHER_EVENT, "Weather Event", issues);
+        }
+        for (Path p : ws.listWindPatternFiles()) {
+            validateWeatherArrayFile(p, ws.getRootDir().relativize(p).toString().replace('\\', '/'),
+                    WeatherClimateDocument.Kind.WIND_PATTERN, "Wind Pattern", issues);
+        }
+
+        // WorldProperties & TreeGen
+        for (Path p : ws.listWorldProperties()) {
+            validateWorldPropertyFile(p, ws.getRootDir().relativize(p).toString().replace('\\', '/'), issues);
+        }
+        for (Path p : ws.listTreeGenFiles()) {
+            validateTreeGenFile(p, ws.getRootDir().relativize(p).toString().replace('\\', '/'), issues);
+        }
+
+        // Shape animations element reference check
+        for (Path p : ws.listShapes()) {
+            validateShapeAnimationsFile(p, ws.getRootDir().relativize(p).toString().replace('\\', '/'), issues);
+        }
+
         return issues;
+    }
+
+    private void validateHandbookFile(Path path, String relPath, List<ValidationIssue> issues) {
+        try {
+            HandbookLoreDocument doc = HandbookLoreDocument.loadHandbook(path);
+            if (doc.getPageCode().isBlank()) {
+                issues.add(new ValidationIssue(Severity.ERROR, "Handbook", relPath, "Handbook 'pageCode' is empty."));
+            }
+            if (doc.getTitle().isBlank()) {
+                issues.add(new ValidationIssue(Severity.WARNING, "Handbook", relPath, "Handbook 'title' key is empty."));
+            }
+            if (doc.getText().isBlank()) {
+                issues.add(new ValidationIssue(Severity.WARNING, "Handbook", relPath, "Handbook 'text' key is empty."));
+            }
+        } catch (Exception e) {
+            issues.add(new ValidationIssue(Severity.ERROR, "Handbook", relPath, "Failed to parse handbook JSON: " + e.getMessage()));
+        }
+    }
+
+    private void validateLoreFile(Path path, String relPath, List<ValidationIssue> issues) {
+        try {
+            HandbookLoreDocument doc = HandbookLoreDocument.loadLore(path);
+            if (doc.getCode().isBlank()) {
+                issues.add(new ValidationIssue(Severity.ERROR, "Lore", relPath, "Lore 'code' is empty."));
+            }
+            if (doc.getPieces().isEmpty()) {
+                issues.add(new ValidationIssue(Severity.WARNING, "Lore", relPath, "Lore 'pieces' list is empty."));
+            }
+        } catch (Exception e) {
+            issues.add(new ValidationIssue(Severity.ERROR, "Lore", relPath, "Failed to parse lore JSON: " + e.getMessage()));
+        }
+    }
+
+    private void validateTradeListFile(Path path, String relPath, List<ValidationIssue> issues) {
+        try {
+            TradeListDocument doc = TradeListDocument.load(path);
+            List<TradeListDocument.TradeItem> selling = doc.getItems(TradeListDocument.Side.SELLING);
+            List<TradeListDocument.TradeItem> buying = doc.getItems(TradeListDocument.Side.BUYING);
+            if (selling.isEmpty() && buying.isEmpty()) {
+                issues.add(new ValidationIssue(Severity.WARNING, "TradeList", relPath, "TradeList has no selling or buying entries."));
+            }
+            for (TradeListDocument.Side side : TradeListDocument.Side.values()) {
+                int idx = 0;
+                for (TradeListDocument.TradeItem item : doc.getItems(side)) {
+                    idx++;
+                    if (item.code() == null || item.code().isBlank()) {
+                        issues.add(new ValidationIssue(Severity.ERROR, "TradeList", relPath,
+                                side.jsonKey() + " item #" + idx + " has empty 'code'."));
+                    }
+                    if (item.priceAvg() < 0) {
+                        issues.add(new ValidationIssue(Severity.WARNING, "TradeList", relPath,
+                                side.jsonKey() + " item '" + item.code() + "' has negative price.avg."));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            issues.add(new ValidationIssue(Severity.ERROR, "TradeList", relPath, "Failed to parse tradelist JSON: " + e.getMessage()));
+        }
+    }
+
+    private void validateDialogueFile(Path path, String relPath, List<ValidationIssue> issues) {
+        try {
+            DialogueActivityDocument doc = DialogueActivityDocument.loadDialogue(path);
+            if (doc.getComponentCount() == 0) {
+                issues.add(new ValidationIssue(Severity.WARNING, "Dialogue", relPath, "Dialogue has no components."));
+            }
+            for (String broken : doc.findBrokenJumpTargets()) {
+                issues.add(new ValidationIssue(Severity.WARNING, "Dialogue", relPath, "Broken jump target: " + broken));
+            }
+        } catch (Exception e) {
+            issues.add(new ValidationIssue(Severity.ERROR, "Dialogue", relPath, "Failed to parse dialogue JSON: " + e.getMessage()));
+        }
+    }
+
+    private void validateCharacterClassesOrTraits(
+            Path path,
+            String relPath,
+            CharacterClassTraitDocument.Kind kind,
+            String category,
+            List<ValidationIssue> issues
+    ) {
+        try {
+            JsonElement raw = VsJson.read(path);
+            if (raw == null || !raw.isJsonArray()) {
+                issues.add(new ValidationIssue(Severity.ERROR, category, relPath, "Root element must be a JSON array '[ ... ]'."));
+                return;
+            }
+            CharacterClassTraitDocument doc = CharacterClassTraitDocument.load(path, kind);
+            if (doc.getEntryCount() == 0) {
+                issues.add(new ValidationIssue(Severity.WARNING, category, relPath, "File contains no entries."));
+                return;
+            }
+            Set<String> seen = new HashSet<>();
+            for (int i = 0; i < doc.getEntryCount(); i++) {
+                doc.setSelectedIndex(i);
+                String code = doc.getCode();
+                if (code == null || code.isBlank()) {
+                    issues.add(new ValidationIssue(Severity.ERROR, category, relPath, "Entry #" + (i + 1) + " has empty 'code'."));
+                } else if (!seen.add(code)) {
+                    issues.add(new ValidationIssue(Severity.ERROR, category, relPath, "Duplicate code '" + code + "'."));
+                }
+            }
+        } catch (Exception e) {
+            issues.add(new ValidationIssue(Severity.ERROR, category, relPath, "Failed to parse JSON: " + e.getMessage()));
+        }
+    }
+
+    private void validateWeatherArrayFile(
+            Path path,
+            String relPath,
+            WeatherClimateDocument.Kind kind,
+            String category,
+            List<ValidationIssue> issues
+    ) {
+        try {
+            JsonElement raw = VsJson.read(path);
+            if (raw == null || !raw.isJsonArray()) {
+                issues.add(new ValidationIssue(Severity.WARNING, category, relPath,
+                        "Expected JSON array '[ ... ]' root for " + category + "."));
+            }
+            WeatherClimateDocument doc = WeatherClimateDocument.load(path, kind);
+            if (doc.getEntryCount() == 0) {
+                issues.add(new ValidationIssue(Severity.WARNING, category, relPath, category + " file contains no entries."));
+                return;
+            }
+            for (int i = 0; i < doc.getEntryCount(); i++) {
+                doc.setSelectedIndex(i);
+                if (doc.getCode().isBlank()) {
+                    issues.add(new ValidationIssue(Severity.ERROR, category, relPath, "Entry #" + (i + 1) + " has empty 'code'."));
+                }
+            }
+        } catch (Exception e) {
+            issues.add(new ValidationIssue(Severity.ERROR, category, relPath, "Failed to parse JSON: " + e.getMessage()));
+        }
+    }
+
+    private void validateWorldPropertyFile(Path path, String relPath, List<ValidationIssue> issues) {
+        try {
+            WorldPropertyDocument doc = WorldPropertyDocument.load(path);
+            if (doc.getCode().isBlank()) {
+                issues.add(new ValidationIssue(Severity.ERROR, "WorldProperty", relPath, "WorldProperty 'code' is empty."));
+            }
+            if (doc.getVariantCount() == 0) {
+                issues.add(new ValidationIssue(Severity.WARNING, "WorldProperty", relPath, "WorldProperty has no variants."));
+            }
+        } catch (Exception e) {
+            issues.add(new ValidationIssue(Severity.ERROR, "WorldProperty", relPath, "Failed to parse worldproperty JSON: " + e.getMessage()));
+        }
+    }
+
+    private void validateTreeGenFile(Path path, String relPath, List<ValidationIssue> issues) {
+        try {
+            TreeStructureWorldDocument doc = TreeStructureWorldDocument.load(path, TreeStructureWorldDocument.Kind.TREEGEN);
+            if (doc.getLogBlockCode().isBlank()) {
+                issues.add(new ValidationIssue(Severity.WARNING, "TreeGen", relPath, "TreeGen 'treeBlocks.logBlockCode' is empty."));
+            }
+            if (doc.getTrunkCount() == 0) {
+                issues.add(new ValidationIssue(Severity.WARNING, "TreeGen", relPath, "TreeGen has no trunk definitions."));
+            }
+        } catch (Exception e) {
+            issues.add(new ValidationIssue(Severity.ERROR, "TreeGen", relPath, "Failed to parse treegen JSON: " + e.getMessage()));
+        }
+    }
+
+    private void validateShapeAnimationsFile(Path path, String relPath, List<ValidationIssue> issues) {
+        try {
+            ShapeAnimationDocument doc = ShapeAnimationDocument.load(path);
+            if (!doc.getAnimations().isEmpty()) {
+                for (String missing : doc.findMissingAnimatedElements()) {
+                    issues.add(new ValidationIssue(Severity.WARNING, "Shape Animation", relPath,
+                            "Animation references missing shape element: " + missing));
+                }
+            }
+        } catch (Exception e) {
+            issues.add(new ValidationIssue(Severity.ERROR, "Shape JSON", relPath, "Failed to parse shape JSON: " + e.getMessage()));
+        }
     }
 
     private void validateBlock(

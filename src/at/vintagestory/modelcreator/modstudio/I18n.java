@@ -55,7 +55,15 @@ public final class I18n {
             Map.entry("tab.patches", new String[]{"Патчи (JSON)", "Patches (JSON)"}),
             Map.entry("tab.textures", new String[]{"Текстуры (PNG)", "Textures (PNG)"}),
             Map.entry("tab.worldgen", new String[]{"Сущности / Мир", "Entities & Worldgen"}),
-            Map.entry("tab.csharp", new String[]{"C# Код-мод", "C# Code-Mod"})
+            Map.entry("tab.csharp", new String[]{"C# Код-мод", "C# Code-Mod"}),
+            Map.entry("tab.wearable", new String[]{"Одежда / Броня / *ByType", "Wearable / Armor / *ByType"}),
+            Map.entry("tab.advWorldgen", new String[]{"Деревья / Структуры / Рельеф", "Trees / Structures / Terrain"}),
+            Map.entry("tab.weather", new String[]{"Погода / Ветер / Цвета", "Weather / Wind / Colors"}),
+            Map.entry("tab.shapeStudio", new String[]{"3D Анимации / PNG→3D", "3D Animations / PNG→3D"}),
+            Map.entry("tab.mediaShaders", new String[]{"Звуки / Шейдеры / GUI / Шрифты", "Audio / Shaders / GUI / Fonts"}),
+            Map.entry("tab.narrative", new String[]{"Справочник / Торговцы / Лор", "Handbook / Traders / Lore"}),
+            Map.entry("tab.gameConfigs", new String[]{"Классы / Перки / Теги / Конфиги", "Classes / Traits / Tags / Configs"}),
+            Map.entry("tab.globalLang", new String[]{"Переводы всего мода (RU/EN)", "Global Mod Lang (RU/EN)"})
     );
 
     private I18n() {

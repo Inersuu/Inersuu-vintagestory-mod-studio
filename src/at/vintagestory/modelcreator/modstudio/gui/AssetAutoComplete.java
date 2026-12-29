@@ -23,16 +23,31 @@ import java.util.function.Consumer;
 public final class AssetAutoComplete {
 
     private static final int MAX_RESULTS = 0; // 0 = show ALL matching entries via virtualized JList
+    private static final int DEBOUNCE_MS = 45;
+    private static final String LOADING_SENTINEL_TYPE = "__loading__";
+
+    private static final ModAssetCatalog.CatalogEntry LOADING_ENTRY = new ModAssetCatalog.CatalogEntry(
+            LOADING_SENTINEL_TYPE,
+            "",
+            "",
+            "",
+            "",
+            ""
+    );
 
     private static final class FastCatalogListModel extends AbstractListModel<ModAssetCatalog.CatalogEntry> {
         private List<ModAssetCatalog.CatalogEntry> items = List.of();
 
         void setItems(List<ModAssetCatalog.CatalogEntry> next) {
             int oldSize = items.size();
-            items = next != null ? next : List.of();
-            int max = Math.max(oldSize, items.size());
-            if (max > 0) {
-                fireContentsChanged(this, 0, max - 1);
+            if (oldSize > 0) {
+                items = List.of();
+                fireIntervalRemoved(this, 0, oldSize - 1);
+            }
+            List<ModAssetCatalog.CatalogEntry> safeNext = next != null ? next : List.of();
+            if (!safeNext.isEmpty()) {
+                items = safeNext;
+                fireIntervalAdded(this, 0, safeNext.size() - 1);
             }
         }
 
@@ -75,11 +90,23 @@ public final class AssetAutoComplete {
             public Component getListCellRendererComponent(JList<?> l, Object value, int index, boolean isSelected, boolean cellHasFocus) {
                 super.getListCellRendererComponent(l, value, index, isSelected, cellHasFocus);
                 if (value instanceof ModAssetCatalog.CatalogEntry entry) {
-                    setText(entry.formatPopupLabel());
-                    setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
-                    if (!isSelected) {
+                    if (LOADING_SENTINEL_TYPE.equals(entry.type())) {
+                        setText(I18n.pick(
+                                "⏳ Индексация каталога Vintage Story и модов…",
+                                "⏳ Indexing Vintage Story & mods catalog…"
+                        ));
+                        setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
                         setBackground(VsTheme.BG_PANEL);
-                        setForeground("game".equals(entry.modId()) ? VsTheme.TEXT_PRIMARY : VsTheme.ACCENT_BRIGHT);
+                        setForeground(VsTheme.TEXT_MUTED);
+                        setFont(getFont().deriveFont(Font.ITALIC));
+                    } else {
+                        setText(entry.formatPopupLabel());
+                        setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
+                        setFont(getFont().deriveFont(Font.PLAIN));
+                        if (!isSelected) {
+                            setBackground(VsTheme.BG_PANEL);
+                            setForeground("game".equals(entry.modId()) ? VsTheme.TEXT_PRIMARY : VsTheme.ACCENT_BRIGHT);
+                        }
                     }
                 }
                 return this;
@@ -108,7 +135,7 @@ public final class AssetAutoComplete {
 
         Runnable commitSelection = () -> {
             ModAssetCatalog.CatalogEntry chosen = list.getSelectedValue();
-            if (chosen == null) return;
+            if (chosen == null || LOADING_SENTINEL_TYPE.equals(chosen.type())) return;
             suppressing[0] = true;
             try {
                 field.setText(chosen.formatForField(allowBlockPrefix));
@@ -122,13 +149,23 @@ public final class AssetAutoComplete {
             }
         };
 
-        Runnable refreshPopup = () -> {
+        final Runnable[] refreshHolder = new Runnable[1];
+        refreshHolder[0] = () -> {
             if (suppressing[0] || !field.isShowing() || !field.hasFocus()) {
                 return;
             }
             ModAssetCatalog catalog = ModAssetCatalog.getInstance();
             if (!catalog.isLoaded()) {
                 catalog.ensureLoadedAsync();
+                catalog.addOnLoadedListener(() -> SwingUtilities.invokeLater(refreshHolder[0]));
+                listModel.setItems(List.of(LOADING_ENTRY));
+                countFooter.setText(I18n.pick("Загрузка каталога…", "Loading catalog…"));
+                int popupW = Math.max(420, Math.min(600, field.getWidth() + 200));
+                scroll.setPreferredSize(new Dimension(popupW, 30));
+                popup.pack();
+                if (!popup.isVisible()) {
+                    popup.show(field, 0, field.getHeight());
+                }
                 return;
             }
             String text = field.getText();
@@ -150,6 +187,10 @@ public final class AssetAutoComplete {
                 popup.show(field, 0, field.getHeight());
             }
         };
+        Runnable refreshPopup = refreshHolder[0];
+
+        Timer debounceTimer = new Timer(DEBOUNCE_MS, e -> refreshPopup.run());
+        debounceTimer.setRepeats(false);
 
         list.addMouseListener(new MouseAdapter() {
             @Override
@@ -165,17 +206,17 @@ public final class AssetAutoComplete {
         field.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                SwingUtilities.invokeLater(refreshPopup);
+                if (!suppressing[0]) debounceTimer.restart();
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                SwingUtilities.invokeLater(refreshPopup);
+                if (!suppressing[0]) debounceTimer.restart();
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                SwingUtilities.invokeLater(refreshPopup);
+                if (!suppressing[0]) debounceTimer.restart();
             }
         });
 
@@ -188,6 +229,7 @@ public final class AssetAutoComplete {
 
             @Override
             public void focusLost(FocusEvent e) {
+                debounceTimer.stop();
                 popup.setVisible(false);
             }
         });

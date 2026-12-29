@@ -193,6 +193,86 @@ public class ModWorkspace {
         return getLangDir().resolve(langCode + ".json");
     }
 
+    public Path getConfigDir() {
+        return getAssetsDomainDir().resolve("config");
+    }
+
+    public Path getHandbookDir() {
+        return getConfigDir().resolve("handbook");
+    }
+
+    public Path getLoreDir() {
+        return getConfigDir().resolve("lore");
+    }
+
+    public Path getTradeListsDir() {
+        return getConfigDir().resolve("tradelists");
+    }
+
+    public Path getDialogueDir() {
+        return getConfigDir().resolve("dialogue");
+    }
+
+    public Path getActivityCollectionsDir() {
+        return getConfigDir().resolve("activitycollections");
+    }
+
+    public Path getWeatherPatternsDir() {
+        return getConfigDir().resolve("weatherpatterns");
+    }
+
+    public Path getWeatherEventsDir() {
+        return getConfigDir().resolve("weatherevents");
+    }
+
+    public Path getWindPatternsDir() {
+        return getConfigDir().resolve("windpatterns");
+    }
+
+    public Path getWorldPropertiesDir() {
+        return getAssetsDomainDir().resolve("worldproperties");
+    }
+
+    public Path getWorldgenDir() {
+        return getAssetsDomainDir().resolve("worldgen");
+    }
+
+    public Path getTreeGenDir() {
+        return getWorldgenDir().resolve("treegen");
+    }
+
+    public Path getSchematicsDir() {
+        return getWorldgenDir().resolve("schematics");
+    }
+
+    public Path getSoundsDir() {
+        return getAssetsDomainDir().resolve("sounds");
+    }
+
+    public Path getMusicDir() {
+        return getAssetsDomainDir().resolve("music");
+    }
+
+    public Path getShadersDir() {
+        return getAssetsDomainDir().resolve("shaders");
+    }
+
+    public Path getShaderIncludesDir() {
+        return getAssetsDomainDir().resolve("shaderincludes");
+    }
+
+    public Path getDialogDir() {
+        return getAssetsDomainDir().resolve("dialog");
+    }
+
+    public Path getFontsDir() {
+        return getAssetsDomainDir().resolve("fonts");
+    }
+
+    public Path getTextureIconsDir() {
+        return getTexturesDir().resolve("icons");
+    }
+
     public List<Path> listShapes() {
         return listFilesWithExtension(getShapesDir(), ".json");
     }
@@ -253,19 +333,130 @@ public class ModWorkspace {
         return listFilesWithExtension(getBlockPatchesDir(), ".json");
     }
 
+    public List<Path> listHandbookFiles() {
+        return listFilesWithExtension(getHandbookDir(), ".json");
+    }
+
+    public List<Path> listLoreFiles() {
+        return listFilesWithExtension(getLoreDir(), ".json");
+    }
+
+    public List<Path> listTradeListFiles() {
+        return listFilesWithExtension(getTradeListsDir(), ".json");
+    }
+
+    public List<Path> listDialogueFiles() {
+        return listFilesWithExtension(getDialogueDir(), ".json");
+    }
+
+    public List<Path> listActivityCollectionFiles() {
+        return listFilesWithExtension(getActivityCollectionsDir(), ".json");
+    }
+
+    public List<Path> listWeatherPatternFiles() {
+        return listFilesWithExtension(getWeatherPatternsDir(), ".json");
+    }
+
+    public List<Path> listWeatherEventFiles() {
+        return listFilesWithExtension(getWeatherEventsDir(), ".json");
+    }
+
+    public List<Path> listWindPatternFiles() {
+        return listFilesWithExtension(getWindPatternsDir(), ".json");
+    }
+
+    public List<Path> listTopLevelConfigFiles() {
+        return listDirectFilesWithExtensions(getConfigDir(), ".json");
+    }
+
+    public List<Path> listWorldProperties() {
+        return listFilesWithExtension(getWorldPropertiesDir(), ".json");
+    }
+
+    public List<Path> listTreeGenFiles() {
+        return listFilesWithExtension(getTreeGenDir(), ".json");
+    }
+
+    public List<Path> listSchematicFiles() {
+        return listFilesWithExtension(getSchematicsDir(), ".json");
+    }
+
+    public List<Path> listTopLevelWorldgenFiles() {
+        return listDirectFilesWithExtensions(getWorldgenDir(), ".json");
+    }
+
+    public List<Path> listSounds() {
+        return listFilesWithExtensions(getSoundsDir(), ".ogg", ".wav");
+    }
+
+    public List<Path> listMusic() {
+        return listFilesWithExtensions(getMusicDir(), ".ogg", ".wav");
+    }
+
+    public List<Path> listShaders() {
+        return listFilesWithExtensions(getShadersDir(), ".vsh", ".fsh", ".glsl", ".gsh");
+    }
+
+    public List<Path> listShaderIncludes() {
+        return listFilesWithExtensions(getShaderIncludesDir(), ".vsh", ".fsh", ".glsl", ".gsh");
+    }
+
+    public List<Path> listDialogFiles() {
+        return listFilesWithExtension(getDialogDir(), ".json");
+    }
+
+    public List<Path> listFonts() {
+        return listFilesWithExtensions(getFontsDir(), ".ttf", ".otf");
+    }
+
+    public List<Path> listSvgIcons() {
+        return listFilesWithExtension(getTextureIconsDir(), ".svg");
+    }
+
+    public List<Path> listLangFiles() {
+        return listDirectFilesWithExtensions(getLangDir(), ".json");
+    }
+
     private List<Path> listFilesWithExtension(Path baseDir, String ext) {
+        return listFilesWithExtensions(baseDir, ext);
+    }
+
+    private List<Path> listFilesWithExtensions(Path baseDir, String... exts) {
         List<Path> results = new ArrayList<>();
         if (!Files.isDirectory(baseDir)) {
             return results;
         }
         try (Stream<Path> stream = Files.walk(baseDir)) {
             stream.filter(Files::isRegularFile)
-                    .filter(p -> p.getFileName().toString().toLowerCase().endsWith(ext))
+                    .filter(p -> matchesAnyExtension(p, exts))
                     .sorted(Comparator.comparing(Path::toString))
                     .forEach(results::add);
         } catch (IOException ignored) {
         }
         return results;
+    }
+
+    private List<Path> listDirectFilesWithExtensions(Path baseDir, String... exts) {
+        List<Path> results = new ArrayList<>();
+        if (!Files.isDirectory(baseDir)) {
+            return results;
+        }
+        try (Stream<Path> stream = Files.list(baseDir)) {
+            stream.filter(Files::isRegularFile)
+                    .filter(p -> matchesAnyExtension(p, exts))
+                    .sorted(Comparator.comparing(Path::toString))
+                    .forEach(results::add);
+        } catch (IOException ignored) {
+        }
+        return results;
+    }
+
+    private static boolean matchesAnyExtension(Path p, String... exts) {
+        String name = p.getFileName().toString().toLowerCase();
+        for (String ext : exts) {
+            if (name.endsWith(ext)) return true;
+        }
+        return false;
     }
 
     /**

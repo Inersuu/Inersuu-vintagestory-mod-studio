@@ -54,10 +54,17 @@ public class TutorialOverlayPanel extends JPanel {
     private final JLabel stepBadge = new JLabel();
     private final JLabel paramTitleLabel = new JLabel();
     private final JButton backBtn = new JButton();
+    private final JButton chaptersBtn = new JButton();
     private final JButton nextBtn = new JButton();
+    private final JToggleButton instantTextBtn = new JToggleButton("⚡");
     private final JButton closeBtn = new JButton("✕");
     private final JComponent progressBar;
     private final LetterFadeCanvas textCanvas = new LetterFadeCanvas();
+    private boolean instantText = false;
+
+    public record ChapterInfo(String title, int startStepIndex, int endStepIndex) {}
+
+    private final List<ChapterInfo> chapters = new ArrayList<>();
 
     public TutorialOverlayPanel(List<TutorialStep> steps, IntConsumer onSelectTab, Runnable onClose) {
         this.steps = steps;
@@ -122,12 +129,33 @@ public class TutorialOverlayPanel extends JPanel {
         titleWrap.add(paramTitleLabel, BorderLayout.CENTER);
         header.add(titleWrap, BorderLayout.CENTER);
 
+        JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+        headerActions.setOpaque(false);
+
+        instantTextBtn.setFocusable(false);
+        instantTextBtn.setFont(instantTextBtn.getFont().deriveFont(Font.BOLD, 12f));
+        instantTextBtn.setMargin(new Insets(1, 6, 1, 6));
+        instantTextBtn.setToolTipText(I18n.pick(
+                "Мгновенный вывод текста (без анимации букв)",
+                "Instant text (skip letter-by-letter animation)"
+        ));
+        instantTextBtn.addActionListener(e -> {
+            instantText = instantTextBtn.isSelected();
+            if (instantText) {
+                textStartNanos -= 30_000_000_000L;
+                textCanvas.repaint();
+            }
+        });
+
         closeBtn.setFocusable(false);
         closeBtn.setFont(closeBtn.getFont().deriveFont(Font.BOLD, 12f));
         closeBtn.setMargin(new Insets(1, 7, 1, 7));
         closeBtn.setToolTipText(I18n.pick("Закрыть обучение (Esc)", "Close tutorial (Esc)"));
         closeBtn.addActionListener(e -> stopAndClose());
-        header.add(closeBtn, BorderLayout.EAST);
+
+        headerActions.add(instantTextBtn);
+        headerActions.add(closeBtn);
+        header.add(headerActions, BorderLayout.EAST);
         calloutCard.add(header, BorderLayout.NORTH);
 
         // Card body: letter-by-letter fading canvas
@@ -170,9 +198,16 @@ public class TutorialOverlayPanel extends JPanel {
         JPanel footerBtns = new JPanel(new BorderLayout(8, 0));
         footerBtns.setOpaque(false);
 
+        buildChapterIndex();
+
         backBtn.setText(I18n.pick("← Назад", "← Back"));
         backBtn.setFocusable(false);
         backBtn.addActionListener(e -> goToStep(currentStepIndex - 1));
+
+        chaptersBtn.setText(I18n.pick("Главы ▾", "Chapters ▾"));
+        chaptersBtn.setFocusable(false);
+        chaptersBtn.setToolTipText(I18n.pick("Быстрый переход к нужному разделу обучения", "Jump directly to any tutorial chapter"));
+        chaptersBtn.addActionListener(e -> showChaptersPopup());
 
         nextBtn.setText(I18n.pick("Далее →", "Next →"));
         nextBtn.setFocusable(false);
@@ -186,6 +221,12 @@ public class TutorialOverlayPanel extends JPanel {
         });
 
         footerBtns.add(backBtn, BorderLayout.WEST);
+        if (!chapters.isEmpty()) {
+            JPanel centerWrap = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 0));
+            centerWrap.setOpaque(false);
+            centerWrap.add(chaptersBtn);
+            footerBtns.add(centerWrap, BorderLayout.CENTER);
+        }
         footerBtns.add(nextBtn, BorderLayout.EAST);
         footer.add(footerBtns, BorderLayout.SOUTH);
         calloutCard.add(footer, BorderLayout.SOUTH);
@@ -228,6 +269,79 @@ public class TutorialOverlayPanel extends JPanel {
         return currentStepIndex;
     }
 
+    public List<ChapterInfo> getChapters() {
+        return List.copyOf(chapters);
+    }
+
+    public void jumpToChapter(int chapterIndex) {
+        if (chapterIndex >= 0 && chapterIndex < chapters.size()) {
+            goToStep(chapters.get(chapterIndex).startStepIndex());
+        }
+    }
+
+    public boolean isInstantTextEnabled() {
+        return instantText;
+    }
+
+    public void setInstantTextEnabled(boolean enabled) {
+        this.instantText = enabled;
+        instantTextBtn.setSelected(enabled);
+        if (enabled) {
+            textStartNanos -= 30_000_000_000L;
+            textCanvas.repaint();
+        }
+    }
+
+    private void buildChapterIndex() {
+        chapters.clear();
+        if (steps == null || steps.isEmpty()) return;
+        String currentName = null;
+        int start = 0;
+        for (int i = 0; i < steps.size(); i++) {
+            String ch = steps.get(i).chapter();
+            if (ch == null || ch.isBlank()) continue;
+            if (currentName == null) {
+                currentName = ch;
+                start = i;
+            } else if (!ch.equals(currentName)) {
+                chapters.add(new ChapterInfo(currentName, start, i - 1));
+                currentName = ch;
+                start = i;
+            }
+        }
+        if (currentName != null) {
+            chapters.add(new ChapterInfo(currentName, start, steps.size() - 1));
+        }
+    }
+
+    private void showChaptersPopup() {
+        if (chapters.isEmpty()) return;
+        JPopupMenu menu = new JPopupMenu();
+        menu.setBackground(VsTheme.BG_PANEL);
+        menu.setBorder(BorderFactory.createLineBorder(VsTheme.ACCENT, 1));
+        for (int i = 0; i < chapters.size(); i++) {
+            ChapterInfo ch = chapters.get(i);
+            boolean active = currentStepIndex >= ch.startStepIndex() && currentStepIndex <= ch.endStepIndex();
+            String prefix = active ? "● " : "   ";
+            String range = " (" + (ch.startStepIndex() + 1) + "–" + (ch.endStepIndex() + 1) + ")";
+            JMenuItem item = new JMenuItem(prefix + ch.title() + range);
+            if (active) {
+                item.setFont(item.getFont().deriveFont(Font.BOLD));
+                item.setForeground(VsTheme.ACCENT_BRIGHT);
+            }
+            int targetStep = ch.startStepIndex();
+            item.addActionListener(ev -> goToStep(targetStep));
+            menu.add(item);
+        }
+        menu.show(chaptersBtn, 0, -menu.getPreferredSize().height - 4);
+    }
+
+    private int computeCardWidth() {
+        int hostW = getWidth();
+        if (hostW <= 0) return CALLOUT_WIDTH;
+        return Math.min(CALLOUT_WIDTH, Math.max(290, hostW - 40));
+    }
+
     public void goToStep(int index) {
         if (index < 0 || index >= steps.size()) {
             return;
@@ -248,8 +362,8 @@ public class TutorialOverlayPanel extends JPanel {
         step.runBeforeShow();
         progressBar.repaint();
 
-        textStartNanos = System.nanoTime();
-        textCanvas.setText(step.text(), CALLOUT_WIDTH - 28);
+        textStartNanos = instantText ? (System.nanoTime() - 30_000_000_000L) : System.nanoTime();
+        textCanvas.setText(step.text(), computeCardWidth() - 28);
 
         // Let Swing finish tab / sub-tab layout & scrolling before measuring exact component coordinates
         SwingUtilities.invokeLater(() -> {
@@ -317,7 +431,9 @@ public class TutorialOverlayPanel extends JPanel {
     }
 
     private void positionCalloutCard(Rectangle spot) {
-        int cardW = CALLOUT_WIDTH;
+        int cardW = computeCardWidth();
+        TutorialStep activeStep = steps.get(currentStepIndex);
+        textCanvas.setText(activeStep.text(), cardW - 28);
         int textH = textCanvas.getComputedHeight();
         int cardH = Math.max(138, textH + 108);
 

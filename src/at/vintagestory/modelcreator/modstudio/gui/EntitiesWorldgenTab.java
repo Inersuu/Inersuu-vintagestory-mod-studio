@@ -80,6 +80,7 @@ public class EntitiesWorldgenTab extends JPanel {
     private final JTextField entityHurtSoundField = new JTextField(22);
     private final JTextField entityDeathSoundField = new JTextField(22);
     private final JTextField entityIdleSoundField = new JTextField(22);
+    private final EntityAiTasksPanel entityAiTasksPanel = new EntityAiTasksPanel();
     private final JTextArea entityJsonArea = createJsonArea();
 
     // ===== Deposit Sub-Tab State & Controls =====
@@ -177,6 +178,10 @@ public class EntitiesWorldgenTab extends JPanel {
 
     public JComponent getEntityDropsSoundsComponent() {
         return entityDropsSoundsPanel;
+    }
+
+    public JComponent getEntityAiTasksComponent() {
+        return entityAiTasksPanel;
     }
 
     public JComponent getDepositEditorComponent() {
@@ -339,6 +344,13 @@ public class EntitiesWorldgenTab extends JPanel {
         entityDropsSoundsPanel.add(soundsSection);
 
         form.add(entityDropsSoundsPanel);
+        form.add(Box.createVerticalStrut(6));
+
+        // Section 5: AI Tasks (server.behaviors[code="taskai"].aitasks)
+        entityAiTasksPanel.setBorder(BorderFactory.createTitledBorder(
+                I18n.pick("AI-задачи существа (taskai.aitasks)", "Entity AI Tasks (taskai.aitasks)")));
+        entityAiTasksPanel.setPreferredSize(new Dimension(520, 340));
+        form.add(entityAiTasksPanel);
 
         JScrollPane formScroll = new JScrollPane(form);
         formScroll.getVerticalScrollBar().setUnitIncrement(16);
@@ -376,6 +388,7 @@ public class EntitiesWorldgenTab extends JPanel {
         entityHurtSoundField.getDocument().addDocumentListener(SimpleDocListener.of(syncEntity));
         entityDeathSoundField.getDocument().addDocumentListener(SimpleDocListener.of(syncEntity));
         entityIdleSoundField.getDocument().addDocumentListener(SimpleDocListener.of(syncEntity));
+        entityAiTasksPanel.setOnChanged(syncEntity);
 
         entityTexturesModel.addTableModelListener(e -> {
             if (!loadingEntity && e.getType() != TableModelEvent.HEADER_ROW) {
@@ -464,6 +477,7 @@ public class EntitiesWorldgenTab extends JPanel {
             entityHurtSoundField.setText(entityDoc.getHurtSound());
             entityDeathSoundField.setText(entityDoc.getDeathSound());
             entityIdleSoundField.setText(entityDoc.getIdleSound());
+            entityAiTasksPanel.loadFrom(entityDoc);
 
             entityJsonArea.setText(entityDoc.toPrettyJson());
             entityJsonArea.setCaretPosition(0);
@@ -511,6 +525,7 @@ public class EntitiesWorldgenTab extends JPanel {
         entityDoc.setHurtSound(entityHurtSoundField.getText().trim());
         entityDoc.setDeathSound(entityDeathSoundField.getText().trim());
         entityDoc.setIdleSound(entityIdleSoundField.getText().trim());
+        entityAiTasksPanel.applyTo(entityDoc);
 
         entityJsonArea.setText(entityDoc.toPrettyJson());
     }

@@ -79,6 +79,7 @@ public final class ModAssetCatalog {
 
     private final List<CatalogEntry> entries = new CopyOnWriteArrayList<>();
     private final List<ModSummary> installedMods = new CopyOnWriteArrayList<>();
+    private final List<Runnable> onLoadedListeners = new CopyOnWriteArrayList<>();
     private volatile boolean loaded = false;
     private volatile boolean loading = false;
 
@@ -91,6 +92,19 @@ public final class ModAssetCatalog {
 
     public boolean isLoaded() {
         return loaded;
+    }
+
+    public boolean isLoading() {
+        return loading;
+    }
+
+    public void addOnLoadedListener(Runnable listener) {
+        if (listener == null) return;
+        if (loaded) {
+            listener.run();
+        } else {
+            onLoadedListeners.add(listener);
+        }
     }
 
     public int size() {
@@ -121,6 +135,14 @@ public final class ModAssetCatalog {
             } finally {
                 loading = false;
                 loaded = true;
+                List<Runnable> pending = new ArrayList<>(onLoadedListeners);
+                onLoadedListeners.clear();
+                for (Runnable r : pending) {
+                    try {
+                        r.run();
+                    } catch (Exception ignored) {
+                    }
+                }
             }
         });
     }
