@@ -6,10 +6,12 @@ import at.vintagestory.modelcreator.modstudio.ModStudioContext;
 import at.vintagestory.modelcreator.modstudio.catalog.ModAssetCatalog;
 import at.vintagestory.modelcreator.modstudio.items.ItemDocument;
 import at.vintagestory.modelcreator.modstudio.items.ModValidator;
+import at.vintagestory.modelcreator.modstudio.items.VariantMatrixHelper;
 import at.vintagestory.modelcreator.modstudio.json.VsJson;
 import at.vintagestory.modelcreator.modstudio.project.ModExporter;
 import at.vintagestory.modelcreator.modstudio.project.ModWorkspace;
 import at.vintagestory.modelcreator.modstudio.recipes.VoxelRecipeDocument;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import javax.swing.*;
@@ -26,8 +28,11 @@ import java.awt.event.MouseEvent;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Embedded Vintage Story Mod Studio workspace panel hosted inside the single ModelCreator window.
@@ -37,6 +42,27 @@ import java.util.List;
 public class ModStudioFrame extends JPanel {
 
     private static ModStudioFrame instance;
+
+    static final Color TAB_HIGHLIGHT_COLOR = new Color(0x98, 0xC9, 0x7A);
+    static final Color TAB_DIM_COLOR = new Color(0x7A, 0x70, 0x64);
+
+    private static final Set<String> COMBAT_TOOL_CLASSES = Set.of(
+            "itemaxe", "itempickaxe", "itemshovel", "itemknife", "itemhoe", "itemscythe",
+            "itemhammer", "itemchisel", "itemsword", "itemspear", "itembow", "itemsling"
+    );
+    private static final Set<String> SURVIVAL_CLASSES = Set.of(
+            "itemfood", "itempotion", "itempoultice", "itemliquidcontainer", "itemore",
+            "itemingot", "itemnugget", "itemfirestarter", "itemdrygrass"
+    );
+    private static final Set<String> COMBAT_ROOT_KEYS = Set.of(
+            "tool", "tooltier", "attackpower", "attackrange", "miningspeed"
+    );
+    private static final Set<String> SURVIVAL_ROOT_KEYS = Set.of(
+            "nutritionprops", "transitionableprops", "combustibleprops", "grindingprops", "crushingprops"
+    );
+    private static final Set<String> WEARABLE_ATTR_KEYS = Set.of(
+            "clothescategory", "protectionmodifiers", "warmth", "attachabletoentity"
+    );
 
     private record AssetNode(String label, Path path, String kind) {
         @Override
@@ -60,6 +86,7 @@ public class ModStudioFrame extends JPanel {
     private JButton previewToggleBtn;
     private JButton deployBtn;
     private JButton quickJumpBtn;
+    private JButton deleteSelectedBtn;
     private JPanel sectionBar;
     private JPanel leftBrowserPanel;
     private JSplitPane outerSplit;
@@ -907,19 +934,59 @@ public class ModStudioFrame extends JPanel {
         leftBrowserPanel.setMinimumSize(new Dimension(0, 200));
         leftBrowserPanel.setBorder(BorderFactory.createTitledBorder(I18n.pick("Файлы мода", "Mod Workspace")));
         workspaceTree.setRootVisible(true);
+        JPopupMenu treePopup = buildWorkspaceTreePopupMenu();
         workspaceTree.addMouseListener(new MouseAdapter() {
+            private void maybeShowPopup(MouseEvent e) {
+                if (!e.isPopupTrigger()) return;
+                TreePath path = workspaceTree.getPathForLocation(e.getX(), e.getY());
+                if (path != null) {
+                    workspaceTree.setSelectionPath(path);
+                }
+                AssetNode asset = getSelectedAssetNode();
+                if (asset == null) return;
+                updateTreePopupMenuState(treePopup, asset);
+                treePopup.show(workspaceTree, e.getX(), e.getY());
+            }
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                maybeShowPopup(e);
+            }
+
+            @Override
+            public void mouseReleased(MouseEvent e) {
+                maybeShowPopup(e);
+            }
+
             @Override
             public void mouseClicked(MouseEvent e) {
-                if (e.getClickCount() == 2) {
+                if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e)) {
                     onTreeNodeActivated();
                 }
             }
         });
+        workspaceTree.addTreeSelectionListener(e -> {
+            if (deleteSelectedBtn != null) {
+                deleteSelectedBtn.setEnabled(canDeleteSelectedNode());
+            }
+        });
+        workspaceTree.registerKeyboardAction(
+                e -> onDeleteSelectedTreeNode(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0),
+                JComponent.WHEN_FOCUSED
+        );
         leftBrowserPanel.add(new JScrollPane(workspaceTree), BorderLayout.CENTER);
 
         JButton openSelectedBtn = new JButton(I18n.pick("Открыть выбранное", "Open Selected"));
         openSelectedBtn.addActionListener(e -> onTreeNodeActivated());
-        leftBrowserPanel.add(openSelectedBtn, BorderLayout.SOUTH);
+        deleteSelectedBtn = new JButton(I18n.pick("Удалить", "Delete"));
+        deleteSelectedBtn.setEnabled(false);
+        deleteSelectedBtn.setToolTipText(I18n.pick("Удалить выбранный файл (Delete)", "Delete selected file (Delete)"));
+        deleteSelectedBtn.addActionListener(e -> onDeleteSelectedTreeNode());
+        JPanel treeBtnRow = new JPanel(new GridLayout(1, 2, 4, 0));
+        treeBtnRow.add(openSelectedBtn);
+        treeBtnRow.add(deleteSelectedBtn);
+        leftBrowserPanel.add(treeBtnRow, BorderLayout.SOUTH);
 
         // Center: 5 Grouped Workspace Sections + Quick Jump (Ctrl+K) — zero 18-tab scrolling ribbon!
         JPanel centerWorkspace = buildGroupedWorkspacePanel();
@@ -1313,6 +1380,7 @@ public class ModStudioFrame extends JPanel {
         applyTabsToItem();
         itemDirty = true;
         refreshLiveJsonText();
+        updateItemTabHighlights();
     }
 
     private void applyTabsToItem() {
@@ -1340,6 +1408,111 @@ public class ModStudioFrame extends JPanel {
         } finally {
             syncingJson = false;
         }
+        updateItemTabHighlights();
+    }
+
+    public void loadItemForTest(ItemDocument doc) {
+        currentItem = doc != null ? doc : new ItemDocument();
+        loadItemIntoTabs(currentItem);
+    }
+
+    public Color getItemTabForeground(Component tabComp) {
+        if (sectionPanes.isEmpty()) return null;
+        JTabbedPane itemPane = sectionPanes.get(0);
+        int idx = itemPane.indexOfComponent(tabComp);
+        return idx >= 0 ? itemPane.getForegroundAt(idx) : null;
+    }
+
+    public Component getCombatTabForTest() { return combatTab; }
+    public Component getSurvivalTabForTest() { return survivalTab; }
+    public Component getWearableTabForTest() { return wearableVariantTab; }
+
+    private void updateItemTabHighlights() {
+        if (sectionPanes.isEmpty() || currentItem == null) return;
+        JTabbedPane itemPane = sectionPanes.get(0);
+        JsonObject root = currentItem.getRoot();
+        String cls = currentItem.getItemClass() == null ? "" : currentItem.getItemClass().trim().toLowerCase(Locale.ROOT);
+
+        boolean combatRelevant = COMBAT_TOOL_CLASSES.contains(cls) || hasAnyKeyOrByType(root, COMBAT_ROOT_KEYS);
+        boolean survivalRelevant = SURVIVAL_CLASSES.contains(cls) || hasAnyKeyOrByType(root, SURVIVAL_ROOT_KEYS);
+        boolean wearableRelevant = "itemwearable".equals(cls)
+                || hasNonEmptyKey(root, "variantgroups")
+                || !VariantMatrixHelper.listByTypeProperties(root).isEmpty()
+                || hasAnyAttributeKey(root, WEARABLE_ATTR_KEYS);
+        boolean behaviorsRelevant = hasNonEmptyKey(root, "behaviors") || hasNonEmptyKey(root, "attributes");
+
+        applySpecializedTabStyle(itemPane, combatTab, combatRelevant,
+                I18n.pick("Активно: подходит классу предмета или содержит боевые/инструментальные свойства",
+                        "Active: matches item class or contains tool/combat properties"),
+                I18n.pick("Не используется для этого предмета", "Not currently used by this item"));
+        applySpecializedTabStyle(itemPane, survivalTab, survivalRelevant,
+                I18n.pick("Активно: подходит классу предмета или содержит свойства еды/хранения/плавки",
+                        "Active: matches item class or contains food/storage/smelting properties"),
+                I18n.pick("Не используется для этого предмета", "Not currently used by this item"));
+        applySpecializedTabStyle(itemPane, wearableVariantTab, wearableRelevant,
+                I18n.pick("Активно: одежда/броня, варианты или *ByType переопределения",
+                        "Active: wearable/armor, variant groups, or *ByType overrides"),
+                I18n.pick("Не используется для этого предмета", "Not currently used by this item"));
+        applySpecializedTabStyle(itemPane, behaviorsTab, behaviorsRelevant,
+                I18n.pick("Активно: заданы behaviors или attributes",
+                        "Active: behaviors or attributes are configured"),
+                I18n.pick("Не используется для этого предмета", "Not currently used by this item"));
+
+        for (Component core : new Component[]{generalTab, visualsTab, transformsTab, langTab}) {
+            int idx = itemPane.indexOfComponent(core);
+            if (idx >= 0) {
+                itemPane.setForegroundAt(idx, VsTheme.TEXT_PRIMARY);
+            }
+        }
+    }
+
+    private static void applySpecializedTabStyle(
+            JTabbedPane pane,
+            Component tabComp,
+            boolean relevant,
+            String activeTip,
+            String unusedTip
+    ) {
+        int idx = pane.indexOfComponent(tabComp);
+        if (idx < 0) return;
+        pane.setForegroundAt(idx, relevant ? TAB_HIGHLIGHT_COLOR : TAB_DIM_COLOR);
+        pane.setToolTipTextAt(idx, relevant ? activeTip : unusedTip);
+    }
+
+    private static boolean hasAnyKeyOrByType(JsonObject root, Set<String> baseKeys) {
+        if (root == null) return false;
+        for (String key : root.keySet()) {
+            String low = key.toLowerCase(Locale.ROOT);
+            if (baseKeys.contains(low)) return true;
+            if (low.endsWith("bytype")) {
+                String stem = low.substring(0, low.length() - 6);
+                if (baseKeys.contains(stem)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasNonEmptyKey(JsonObject root, String key) {
+        if (root == null || !root.has(key)) return false;
+        JsonElement el = root.get(key);
+        if (el == null || el.isJsonNull()) return false;
+        if (el.isJsonArray()) return !el.getAsJsonArray().isEmpty();
+        if (el.isJsonObject()) return !el.getAsJsonObject().isEmpty();
+        return true;
+    }
+
+    private static boolean hasAnyAttributeKey(JsonObject root, Set<String> attrKeys) {
+        if (root == null) return false;
+        JsonObject attrs = VsJson.getObject(root, "attributes");
+        if (attrs == null) return false;
+        for (String key : attrs.keySet()) {
+            String low = key.toLowerCase(Locale.ROOT);
+            if (attrKeys.contains(low)) return true;
+            if (low.endsWith("bytype") && attrKeys.contains(low.substring(0, low.length() - 6))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void refreshLiveJsonText() {
@@ -1446,6 +1619,21 @@ public class ModStudioFrame extends JPanel {
             langNode.add(new DefaultMutableTreeNode(new AssetNode(lf.getFileName().toString(), lf, "lang")));
         }
         treeRoot.add(langNode);
+
+        Path gameLangDir = ws.getRootDir().resolve("assets").resolve("game").resolve("lang");
+        if (Files.isDirectory(gameLangDir)) {
+            List<Path> gameLangFiles = new ArrayList<>();
+            try (var stream = Files.list(gameLangDir)) {
+                stream.filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".json"))
+                        .sorted()
+                        .forEach(gameLangFiles::add);
+            } catch (Exception ignored) {
+            }
+            if (!gameLangFiles.isEmpty()) {
+                addCategory(treeRoot, "lang (game)", gameLangFiles, gameLangDir, "lang");
+            }
+        }
 
         treeModel.reload();
         for (int i = 0; i < workspaceTree.getRowCount(); i++) {
@@ -1663,6 +1851,223 @@ public class ModStudioFrame extends JPanel {
         statusBar.setText(I18n.pick("3D-модель загружена в вьюпорт: ", "3D model loaded in viewport: ") + shapeRef);
         if (preview3DPanel != null && previewDockOpen) {
             SwingUtilities.invokeLater(preview3DPanel::refreshPreview);
+        }
+    }
+
+    private JPopupMenu buildWorkspaceTreePopupMenu() {
+        JPopupMenu menu = new JPopupMenu();
+        JMenuItem miOpen = new JMenuItem(I18n.pick("Открыть", "Open"));
+        miOpen.addActionListener(e -> onTreeNodeActivated());
+        JMenuItem miRename = new JMenuItem(I18n.pick("Переименовать…", "Rename…"));
+        miRename.setActionCommand("rename");
+        miRename.addActionListener(e -> onRenameSelectedTreeNode());
+        JMenuItem miDuplicate = new JMenuItem(I18n.pick("Дублировать", "Duplicate"));
+        miDuplicate.setActionCommand("duplicate");
+        miDuplicate.addActionListener(e -> onDuplicateSelectedTreeNode());
+        JMenuItem miReveal = new JMenuItem(I18n.pick("Показать в Проводнике", "Show in Explorer"));
+        miReveal.addActionListener(e -> onRevealSelectedTreeNode());
+        JMenuItem miDelete = new JMenuItem(I18n.pick("Удалить", "Delete"));
+        miDelete.setActionCommand("delete");
+        miDelete.addActionListener(e -> onDeleteSelectedTreeNode());
+
+        menu.add(miOpen);
+        menu.add(miRename);
+        menu.add(miDuplicate);
+        menu.add(miReveal);
+        menu.addSeparator();
+        menu.add(miDelete);
+        return menu;
+    }
+
+    private static void updateTreePopupMenuState(JPopupMenu menu, AssetNode asset) {
+        boolean protectedFile = "modinfo".equals(asset.kind())
+                || (asset.path() != null && "modinfo.json".equalsIgnoreCase(asset.path().getFileName().toString()));
+        for (Component c : menu.getComponents()) {
+            if (c instanceof JMenuItem item) {
+                String cmd = item.getActionCommand();
+                if ("delete".equals(cmd) || "rename".equals(cmd) || "duplicate".equals(cmd)) {
+                    item.setEnabled(!protectedFile);
+                }
+            }
+        }
+    }
+
+    private AssetNode getSelectedAssetNode() {
+        TreePath sel = workspaceTree.getSelectionPath();
+        if (sel == null) return null;
+        if (sel.getLastPathComponent() instanceof DefaultMutableTreeNode node
+                && node.getUserObject() instanceof AssetNode asset) {
+            return asset;
+        }
+        return null;
+    }
+
+    private boolean canDeleteSelectedNode() {
+        AssetNode asset = getSelectedAssetNode();
+        if (asset == null || asset.path() == null) return false;
+        return !"modinfo".equals(asset.kind())
+                && !"modinfo.json".equalsIgnoreCase(asset.path().getFileName().toString());
+    }
+
+    public static boolean deleteAssetFile(ModWorkspace ws, Path file) throws java.io.IOException {
+        if (ws == null || file == null) return false;
+        Path root = ws.getRootDir().toAbsolutePath().normalize();
+        Path norm = file.toAbsolutePath().normalize();
+        if (!norm.startsWith(root) || norm.equals(root)) {
+            throw new IllegalArgumentException("File is outside active mod workspace: " + file);
+        }
+        if ("modinfo.json".equalsIgnoreCase(norm.getFileName().toString())) {
+            return false;
+        }
+        return Files.deleteIfExists(norm);
+    }
+
+    public static Path renameAssetFile(ModWorkspace ws, Path file, String newFileName) throws java.io.IOException {
+        if (ws == null || file == null) {
+            throw new IllegalArgumentException("Workspace or file is null");
+        }
+        String trimmed = newFileName == null ? "" : newFileName.trim();
+        if (trimmed.isEmpty() || trimmed.contains("/") || trimmed.contains("\\") || trimmed.contains("..")) {
+            throw new IllegalArgumentException("Invalid file name: " + newFileName);
+        }
+        Path root = ws.getRootDir().toAbsolutePath().normalize();
+        Path norm = file.toAbsolutePath().normalize();
+        if (!norm.startsWith(root) || norm.getParent() == null) {
+            throw new IllegalArgumentException("File is outside active mod workspace: " + file);
+        }
+        String oldName = norm.getFileName().toString();
+        if ("modinfo.json".equalsIgnoreCase(oldName) || "modinfo.json".equalsIgnoreCase(trimmed)) {
+            throw new IllegalArgumentException("modinfo.json cannot be renamed");
+        }
+        int dot = oldName.lastIndexOf('.');
+        String finalName = (dot > 0 && !trimmed.contains(".")) ? (trimmed + oldName.substring(dot)) : trimmed;
+        Path target = norm.getParent().resolve(finalName).toAbsolutePath().normalize();
+        if (!target.startsWith(root)) {
+            throw new IllegalArgumentException("Target path escapes workspace: " + target);
+        }
+        if (Files.exists(target)) {
+            throw new java.nio.file.FileAlreadyExistsException(target.getFileName().toString());
+        }
+        return Files.move(norm, target);
+    }
+
+    private void onDeleteSelectedTreeNode() {
+        ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+        AssetNode asset = getSelectedAssetNode();
+        if (ws == null || asset == null || asset.path() == null) return;
+        if ("modinfo".equals(asset.kind())
+                || "modinfo.json".equalsIgnoreCase(asset.path().getFileName().toString())) {
+            JOptionPane.showMessageDialog(this,
+                    I18n.pick("Файл modinfo.json нельзя удалить.", "modinfo.json cannot be deleted."),
+                    I18n.pick("Защита файла", "Protected File"),
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        int confirm = JOptionPane.showConfirmDialog(
+                this,
+                I18n.pick("Удалить файл с диска?\n", "Delete file from disk?\n") + asset.label(),
+                I18n.pick("Подтверждение удаления", "Confirm Delete"),
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE
+        );
+        if (confirm != JOptionPane.YES_OPTION) return;
+        try {
+            Path deletedPath = asset.path().toAbsolutePath().normalize();
+            if (deleteAssetFile(ws, deletedPath)) {
+                if (currentItem.getFilePath() != null
+                        && deletedPath.equals(currentItem.getFilePath().toAbsolutePath().normalize())) {
+                    currentItem = new ItemDocument();
+                    itemDirty = false;
+                    loadItemIntoTabs(currentItem);
+                }
+                refreshWorkspaceTree();
+                ModAssetCatalog.getInstance().refreshAsync();
+                statusBar.setText(I18n.pick("Файл удалён: ", "Deleted file: ") + asset.label());
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this,
+                    I18n.pick("Не удалось удалить файл: ", "Failed to delete file: ") + ex.getMessage(),
+                    I18n.pick("Ошибка", "Error"),
+                    JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void onRenameSelectedTreeNode() {
+        ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+        AssetNode asset = getSelectedAssetNode();
+        if (ws == null || asset == null || asset.path() == null) return;
+        String oldName = asset.path().getFileName().toString();
+        if ("modinfo.json".equalsIgnoreCase(oldName)) return;
+
+        String input = JOptionPane.showInputDialog(
+                this,
+                I18n.pick("Новое имя файла:", "New file name:"),
+                oldName
+        );
+        if (input == null || input.trim().isEmpty() || input.trim().equals(oldName)) return;
+        try {
+            Path oldNorm = asset.path().toAbsolutePath().normalize();
+            Path renamed = renameAssetFile(ws, oldNorm, input);
+            if (currentItem.getFilePath() != null
+                    && oldNorm.equals(currentItem.getFilePath().toAbsolutePath().normalize())) {
+                currentItem.setFilePath(renamed);
+            }
+            refreshWorkspaceTree();
+            ModAssetCatalog.getInstance().refreshAsync();
+            statusBar.setText(I18n.pick("Файл переименован в: ", "Renamed file to: ") + renamed.getFileName());
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this,
+                    I18n.pick("Не удалось переименовать файл: ", "Failed to rename file: ") + ex.getMessage(),
+                    I18n.pick("Ошибка", "Error"),
+                    JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void onDuplicateSelectedTreeNode() {
+        ModWorkspace ws = ModStudioContext.getActiveWorkspace();
+        AssetNode asset = getSelectedAssetNode();
+        if (ws == null || asset == null || asset.path() == null || !Files.isRegularFile(asset.path())) return;
+        String oldName = asset.path().getFileName().toString();
+        if ("modinfo.json".equalsIgnoreCase(oldName)) return;
+        try {
+            int dot = oldName.lastIndexOf('.');
+            String stem = dot > 0 ? oldName.substring(0, dot) : oldName;
+            String ext = dot > 0 ? oldName.substring(dot) : "";
+            Path parent = asset.path().getParent();
+            Path dest = parent.resolve(stem + "_copy" + ext);
+            int idx = 2;
+            while (Files.exists(dest)) {
+                dest = parent.resolve(stem + "_copy" + idx + ext);
+                idx++;
+            }
+            Files.copy(asset.path(), dest, StandardCopyOption.COPY_ATTRIBUTES);
+            refreshWorkspaceTree();
+            ModAssetCatalog.getInstance().refreshAsync();
+            statusBar.setText(I18n.pick("Создана копия: ", "Duplicated to: ") + dest.getFileName());
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this,
+                    I18n.pick("Не удалось дублировать файл: ", "Failed to duplicate file: ") + ex.getMessage(),
+                    I18n.pick("Ошибка", "Error"),
+                    JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void onRevealSelectedTreeNode() {
+        AssetNode asset = getSelectedAssetNode();
+        if (asset == null || asset.path() == null) return;
+        try {
+            Path abs = asset.path().toAbsolutePath().normalize();
+            String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+            if (os.contains("win")) {
+                new ProcessBuilder("explorer.exe", "/select," + abs).start();
+            } else if (Desktop.isDesktopSupported() && abs.getParent() != null) {
+                Desktop.getDesktop().open(abs.getParent().toFile());
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this,
+                    I18n.pick("Не удалось открыть проводник: ", "Failed to open file explorer: ") + ex.getMessage(),
+                    I18n.pick("Ошибка", "Error"),
+                    JOptionPane.ERROR_MESSAGE);
         }
     }
 

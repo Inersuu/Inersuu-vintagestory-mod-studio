@@ -4,6 +4,7 @@ import at.vintagestory.modelcreator.modstudio.I18n;
 import at.vintagestory.modelcreator.modstudio.catalog.ModAssetCatalog;
 import at.vintagestory.modelcreator.modstudio.configs.CharacterClassTraitDocument;
 import at.vintagestory.modelcreator.modstudio.configs.ModConfigsDocument;
+import at.vintagestory.modelcreator.modstudio.configs.TraitClassCatalog;
 import at.vintagestory.modelcreator.modstudio.configs.ModConfigsDocument.AccessorySlot;
 import at.vintagestory.modelcreator.modstudio.configs.ModConfigsDocument.AccessoryVariant;
 import at.vintagestory.modelcreator.modstudio.configs.ModConfigsDocument.ConfigType;
@@ -317,6 +318,24 @@ public class GameConfigsTab extends JPanel {
         AssetAutoComplete.attach(weedAddCodeField, false, this::notifyExternalAsset);
         AssetAutoComplete.attach(rareSpawnCodeField, false, this::notifyExternalAsset);
 
+        // Attach live RU/EN autocomplete for trait attribute keys, trait codes, and character class codes
+        SuggestionAutoComplete.attach(traitAttrNameField,
+                () -> TraitClassCatalog.getTraitAttributeKeySuggestions(resolveWorkspace(), traitsDoc));
+        SuggestionAutoComplete.attach(classAddTraitField,
+                () -> TraitClassCatalog.getTraitCodeSuggestions(resolveWorkspace(), traitsDoc));
+        SuggestionAutoComplete.attach(classCodeField,
+                () -> TraitClassCatalog.getCharacterClassSuggestions(resolveWorkspace(), classesDoc));
+
+        traitAttrNameField.setToolTipText(I18n.pick(
+                "Нажмите или начните вводить ключ модификатора (автопоиск по VS 1.22 + вашим трейтам)",
+                "Click or type a modifier key (live autocomplete for VS 1.22 + custom traits)"));
+        classAddTraitField.setToolTipText(I18n.pick(
+                "Нажмите или начните вводить код трейта (сначала трейты мода, затем ванильные)",
+                "Click or type a trait code (mod traits first, then vanilla)"));
+        classCodeField.setToolTipText(I18n.pick(
+                "Нажмите или начните вводить код класса персонажа (ванильные и ваши)",
+                "Click or type a character class code (vanilla & custom)"));
+
         populateSub0Ui();
         populateSub1Ui();
         populateSub2Ui();
@@ -569,9 +588,10 @@ public class GameConfigsTab extends JPanel {
         sub0CardPanel.add(buildCharacterClassesForm(), "classes");
         sub0CardPanel.add(buildTraitsForm(), "traits");
 
+        JScrollPane sub0Scroll = wrapScroll(sub0CardPanel);
         JSplitPane split = new JSplitPane(
                 JSplitPane.HORIZONTAL_SPLIT,
-                wrapScroll(sub0CardPanel),
+                sub0Scroll,
                 buildLiveJsonPanel(sub0JsonArea, () -> applySub0Json())
         );
         split.setResizeWeight(0.62);
@@ -580,6 +600,7 @@ public class GameConfigsTab extends JPanel {
         sub0ModeCombo.addActionListener(e -> {
             boolean isClasses = sub0ModeCombo.getSelectedIndex() == 0;
             sub0CardLayout.show(sub0CardPanel, isClasses ? "classes" : "traits");
+            SwingUtilities.invokeLater(() -> sub0Scroll.getViewport().setViewPosition(new Point(0, 0)));
             refreshSub0Json();
         });
 
@@ -657,6 +678,7 @@ public class GameConfigsTab extends JPanel {
         JPanel gearPanel = new JPanel(new BorderLayout(4, 4));
         gearPanel.setBorder(BorderFactory.createTitledBorder(I18n.pick("Стартовая экипировка (gear)", "Starting Gear")));
         classGearTable.setRowHeight(22);
+        classGearTable.setPreferredScrollableViewportSize(new Dimension(380, 140));
         gearPanel.add(new JScrollPane(classGearTable), BorderLayout.CENTER);
         JPanel gearBtns = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
         gearBtns.add(gearAddTypeCombo);
@@ -778,6 +800,7 @@ public class GameConfigsTab extends JPanel {
         JPanel attrsPanel = new JPanel(new BorderLayout(4, 4));
         attrsPanel.setBorder(BorderFactory.createTitledBorder(I18n.pick("Атрибуты модификаторов (attributes)", "Trait Attributes")));
         traitAttrsTable.setRowHeight(22);
+        traitAttrsTable.setPreferredScrollableViewportSize(new Dimension(380, 200));
         attrsPanel.add(new JScrollPane(traitAttrsTable), BorderLayout.CENTER);
 
         JPanel attrBtns = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));

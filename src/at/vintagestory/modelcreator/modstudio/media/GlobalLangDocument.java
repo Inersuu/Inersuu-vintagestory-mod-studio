@@ -8,6 +8,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -82,6 +83,7 @@ public class GlobalLangDocument {
     private final Map<String, LinkedHashMap<String, String>> translations = new LinkedHashMap<>();
     private final Map<String, List<String>> originalKeyOrder = new LinkedHashMap<>();
     private final LinkedHashMap<String, String> keyCategories = new LinkedHashMap<>();
+    private final Map<String, String> traitTypes = new LinkedHashMap<>();
 
     public GlobalLangDocument() {
         ensureLanguage("en");
@@ -120,6 +122,7 @@ public class GlobalLangDocument {
         translations.clear();
         originalKeyOrder.clear();
         keyCategories.clear();
+        traitTypes.clear();
         ensureLanguage("en");
         ensureLanguage("ru");
 
@@ -127,38 +130,81 @@ public class GlobalLangDocument {
             return;
         }
         Path langDir = workspace.getLangDir();
-        if (!Files.isDirectory(langDir)) {
-            return;
-        }
-
-        List<Path> langFiles = new ArrayList<>();
-        try (Stream<Path> stream = Files.list(langDir)) {
-            stream.filter(Files::isRegularFile)
-                    .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".json"))
-                    .sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)))
-                    .forEach(langFiles::add);
-        } catch (IOException ignored) {
-            return;
-        }
-
-        for (Path file : langFiles) {
-            String fileName = file.getFileName().toString();
-            String code = normalizeLangCode(fileName.substring(0, fileName.length() - 5));
-            if (code.isEmpty()) {
-                continue;
+        if (Files.isDirectory(langDir)) {
+            List<Path> langFiles = new ArrayList<>();
+            try (Stream<Path> stream = Files.list(langDir)) {
+                stream.filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".json"))
+                        .sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)))
+                        .forEach(langFiles::add);
+            } catch (IOException ignored) {
             }
-            try {
-                LinkedHashMap<String, String> loaded = loadLanguage(file);
-                translations.put(code, loaded);
-                originalKeyOrder.put(code, new ArrayList<>(loaded.keySet()));
-                for (String k : loaded.keySet()) {
-                    registerDiscoveredKey(k, CAT_EXISTING);
+
+            for (Path file : langFiles) {
+                String fileName = file.getFileName().toString();
+                String code = normalizeLangCode(fileName.substring(0, fileName.length() - 5));
+                if (code.isEmpty()) {
+                    continue;
                 }
-            } catch (Exception ignored) {
-                // Resilient to malformed JSON files
-                ensureLanguage(code);
+                try {
+                    LinkedHashMap<String, String> loaded = loadLanguage(file);
+                    translations.put(code, loaded);
+                    originalKeyOrder.put(code, new ArrayList<>(loaded.keySet()));
+                    for (String k : loaded.keySet()) {
+                        registerDiscoveredKey(k, CAT_EXISTING);
+                    }
+                } catch (Exception ignored) {
+                    // Resilient to malformed JSON files
+                    ensureLanguage(code);
+                }
             }
         }
+
+        // Also load game-domain overrides (assets/game/lang/*.json) used by character classes, traits, and charattributes
+        Path gameLangDir = workspace.getRootDir().resolve("assets").resolve("game").resolve("lang");
+        if (Files.isDirectory(gameLangDir)) {
+            List<Path> gameLangFiles = new ArrayList<>();
+            try (Stream<Path> stream = Files.list(gameLangDir)) {
+                stream.filter(Files::isRegularFile)
+                        .filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".json"))
+                        .sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)))
+                        .forEach(gameLangFiles::add);
+            } catch (IOException ignored) {
+            }
+
+            for (Path file : gameLangFiles) {
+                String fileName = file.getFileName().toString();
+                String code = normalizeLangCode(fileName.substring(0, fileName.length() - 5));
+                if (code.isEmpty()) {
+                    continue;
+                }
+                ensureLanguage(code);
+                try {
+                    LinkedHashMap<String, String> loaded = loadLanguage(file);
+                    LinkedHashMap<String, String> target = translations.get(code);
+                    List<String> order = originalKeyOrder.computeIfAbsent(code, k -> new ArrayList<>());
+                    for (Map.Entry<String, String> e : loaded.entrySet()) {
+                        String prefixedKey = e.getKey().startsWith("game:") ? e.getKey() : ("game:" + e.getKey());
+                        target.put(prefixedKey, e.getValue());
+                        if (!order.contains(prefixedKey)) {
+                            order.add(prefixedKey);
+                        }
+                        registerDiscoveredKey(prefixedKey, categorizeGameKey(e.getKey()));
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private static String categorizeGameKey(String rawKey) {
+        if (rawKey.startsWith("characterclass-") || rawKey.startsWith("characterdesc-")) {
+            return CAT_CLASS;
+        }
+        if (rawKey.startsWith("trait-") || rawKey.startsWith("traitname-") || rawKey.startsWith("traitdesc-") || rawKey.startsWith("charattribute-")) {
+            return CAT_TRAIT;
+        }
+        return CAT_EXISTING;
     }
 
     /**
@@ -360,8 +406,9 @@ public class GlobalLangDocument {
                     if (!code.isBlank()) {
                         String norm = stripOwnDomain(code, modId);
                         if (norm != null && !norm.isBlank()) {
-                            registerDiscoveredKey("characterclass-" + norm, CAT_CLASS);
-                            registerDiscoveredKey("characterdesc-" + norm, CAT_CLASS);
+                            // Vintage Story always resolves characterclass-* and characterdesc-* in the game: domain
+                            registerDiscoveredKey("game:characterclass-" + norm, CAT_CLASS);
+                            registerDiscoveredKey("game:characterdesc-" + norm, CAT_CLASS);
                         }
                     }
                 }
@@ -384,11 +431,31 @@ public class GlobalLangDocument {
                 JsonElement el = VsJson.read(file);
                 for (JsonObject obj : extractTopLevelObjects(el)) {
                     String code = VsJson.getString(obj, "code", "");
+                    String traitType = VsJson.getString(obj, "type", "");
+                    JsonObject attrs = VsJson.getObject(obj, "attributes");
                     if (!code.isBlank()) {
                         String norm = stripOwnDomain(code, modId);
                         if (norm != null && !norm.isBlank()) {
-                            registerDiscoveredKey("trait-" + norm, CAT_TRAIT);
-                            registerDiscoveredKey("traitdesc-" + norm, CAT_TRAIT);
+                            // Vintage Story always resolves trait-*, traitname-*, traitdesc-*, and charattribute-* in the game: domain
+                            String traitKey = "game:trait-" + norm;
+                            registerDiscoveredKey(traitKey, CAT_TRAIT);
+                            registerDiscoveredKey("game:traitname-" + norm, CAT_TRAIT);
+                            traitTypes.put(traitKey, traitType);
+                            String traitDescKey = "game:traitdesc-" + norm;
+                            if ((attrs == null || attrs.isEmpty()) || hasKeyInAnyLanguage(traitDescKey)) {
+                                registerDiscoveredKey(traitDescKey, CAT_TRAIT);
+                            }
+                        }
+                    }
+                    if (attrs != null) {
+                        for (Map.Entry<String, JsonElement> entry : attrs.entrySet()) {
+                            String attrKey = entry.getKey();
+                            JsonElement val = entry.getValue();
+                            if (attrKey == null || attrKey.isBlank() || val == null || !val.isJsonPrimitive() || !val.getAsJsonPrimitive().isNumber()) {
+                                continue;
+                            }
+                            String formatted = formatVsAttrNumber(val.getAsDouble());
+                            registerDiscoveredKey("game:charattribute-" + attrKey + "-" + formatted, CAT_TRAIT);
                         }
                     }
                 }
@@ -396,6 +463,12 @@ public class GlobalLangDocument {
                 // Skip broken traits JSON safely
             }
         }
+    }
+
+    private static String formatVsAttrNumber(double value) {
+        if (!Double.isFinite(value)) return "0";
+        if (value == 0.0) return "0";
+        return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
     }
 
     private void scanDialogs(Path dialogDir, String modId) {
@@ -553,13 +626,29 @@ public class GlobalLangDocument {
         for (String lang : translations.keySet()) {
             LinkedHashMap<String, String> map = translations.get(lang);
             for (String key : keys) {
+                boolean isTraitDisplayKey = key.startsWith("game:trait-");
                 if (!map.containsKey(key)) {
-                    String val = (autoFillEnFromKey && "en".equals(lang)) ? humanizeKey(key) : "";
+                    String val;
+                    if (isTraitDisplayKey) {
+                        val = formatTraitDisplayValue(traitTypes.get(key), humanizeKey(key));
+                    } else if (autoFillEnFromKey && "en".equals(lang)) {
+                        val = humanizeKey(key);
+                    } else {
+                        val = "";
+                    }
                     map.put(key, val);
                     added++;
-                } else if (autoFillEnFromKey && "en".equals(lang) && isBlank(map.get(key))) {
-                    map.put(key, humanizeKey(key));
-                    added++;
+                } else if (isBlank(map.get(key))) {
+                    if (isTraitDisplayKey) {
+                        String val = formatTraitDisplayValue(traitTypes.get(key), humanizeKey(key));
+                        if (!val.isEmpty()) {
+                            map.put(key, val);
+                            added++;
+                        }
+                    } else if (autoFillEnFromKey && "en".equals(lang)) {
+                        map.put(key, humanizeKey(key));
+                        added++;
+                    }
                 }
             }
         }
@@ -742,7 +831,28 @@ public class GlobalLangDocument {
         }
         LinkedHashMap<String, String> map = translations.getOrDefault(normLang, new LinkedHashMap<>());
         Map<String, String> ordered = buildDeterministicOrderedMap(normLang, map, sortKeys);
-        saveLanguageToPath(workspace.getLangFile(normLang), ordered, sortKeys);
+
+        LinkedHashMap<String, String> modDomainMap = new LinkedHashMap<>();
+        LinkedHashMap<String, String> gameDomainMap = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : ordered.entrySet()) {
+            String k = e.getKey();
+            if (k.startsWith("game:")) {
+                String stripped = k.substring("game:".length());
+                if (!stripped.isBlank()) {
+                    gameDomainMap.put(stripped, e.getValue());
+                }
+            } else {
+                modDomainMap.put(k, e.getValue());
+            }
+        }
+
+        saveLanguageToPath(workspace.getLangFile(normLang), modDomainMap, sortKeys);
+
+        Path gameLangFile = workspace.getRootDir().resolve("assets").resolve("game").resolve("lang").resolve(normLang + ".json");
+        if (!gameDomainMap.isEmpty() || Files.isRegularFile(gameLangFile)) {
+            saveLanguageToPath(gameLangFile, gameDomainMap, sortKeys);
+        }
+
         originalKeyOrder.put(normLang, new ArrayList<>(ordered.keySet()));
     }
 
@@ -940,16 +1050,39 @@ public class GlobalLangDocument {
         return s == null || s.isBlank();
     }
 
+    public static String formatTraitDisplayValue(String traitType, String displayName) {
+        if (displayName == null) {
+            return "";
+        }
+        String trimmed = displayName.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        if (trimmed.toLowerCase(Locale.ROOT).contains("<font")) {
+            return trimmed;
+        }
+        String color = switch (traitType == null ? "" : traitType.trim().toLowerCase(Locale.ROOT)) {
+            case "positive" -> "#84ff84";
+            case "negative" -> "#ff8484";
+            case "mixed" -> "#ffd27d";
+            default -> "#ffd27d";
+        };
+        return "<font color=\"" + color + "\">• " + trimmed + " </font>";
+    }
+
     private static String humanizeKey(String key) {
         if (key == null || key.isBlank()) {
             return "";
         }
         String s = key;
+        if (s.startsWith("game:")) {
+            s = s.substring("game:".length());
+        }
         String[] prefixes = {
                 "item-creature-", "itemdesc-", "item-",
                 "blockdesc-", "blockhelp-", "block-",
                 "entity-", "characterclass-", "characterdesc-",
-                "traitdesc-", "trait-", "lore-", "handbook-"
+                "traitname-", "traitdesc-", "trait-", "lore-", "handbook-"
         };
         for (String p : prefixes) {
             if (s.startsWith(p) && s.length() > p.length()) {

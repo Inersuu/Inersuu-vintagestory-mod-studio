@@ -9,6 +9,8 @@ import at.vintagestory.modelcreator.modstudio.climate.WeatherClimateDocument;
 import at.vintagestory.modelcreator.modstudio.codegen.CSharpScaffoldGenerator;
 import at.vintagestory.modelcreator.modstudio.configs.CharacterClassTraitDocument;
 import at.vintagestory.modelcreator.modstudio.configs.ModConfigsDocument;
+import at.vintagestory.modelcreator.modstudio.configs.TraitClassCatalog;
+import at.vintagestory.modelcreator.modstudio.gui.SuggestionAutoComplete;
 import at.vintagestory.modelcreator.modstudio.gui.BlockEditorTab;
 import at.vintagestory.modelcreator.modstudio.gui.CSharpStudioTab;
 import at.vintagestory.modelcreator.modstudio.gui.EntitiesWorldgenTab;
@@ -1167,5 +1169,182 @@ class ModStudioCoreTest {
         assertTrue(result.getElementCount() >= 1 && result.getElementCount() < 32,
                 "Greedy meshing should merge the 4x8 solid rectangle into 1 element, got " + result.getElementCount());
         assertTrue(result.getShapeJson().has("elements"));
+    }
+
+    @Test
+    void workspaceFileDeleteRenameAndItemTabHighlightsWork(@TempDir Path tempDir) throws Exception {
+        ModWorkspace ws = ModWorkspace.createNew(tempDir.resolve("uxmod"), "uxmod", "UX Mod", "1.0.0", "desc", List.of("Tester"), "1.22.0");
+        Path modInfo = ws.getRootDir().resolve("modinfo.json");
+        Path itemPath = ws.getItemTypesDir().resolve("testblade.json");
+        ItemDocument blade = ItemPresets.create(ItemPresets.PresetType.WEAPON_HUNTING, "testblade", "uxmod");
+        blade.save(itemPath);
+
+        // 1. Delete protects modinfo.json and deletes normal assets cleanly
+        assertFalse(ModStudioFrame.deleteAssetFile(ws, modInfo), "modinfo.json must not be deletable");
+        assertTrue(java.nio.file.Files.isRegularFile(modInfo));
+        assertTrue(ModStudioFrame.deleteAssetFile(ws, itemPath), "Normal asset file should be deleted");
+        assertFalse(java.nio.file.Files.exists(itemPath));
+
+        // 2. Rename works cleanly and blocks traversal
+        Path orig = ws.getItemTypesDir().resolve("oldname.json");
+        ItemPresets.create(ItemPresets.PresetType.FOOD_DISH, "oldname", "uxmod").save(orig);
+        Path renamed = ModStudioFrame.renameAssetFile(ws, orig, "newname");
+        assertEquals("newname.json", renamed.getFileName().toString());
+        assertTrue(java.nio.file.Files.isRegularFile(renamed));
+        assertThrows(IllegalArgumentException.class, () -> ModStudioFrame.renameAssetFile(ws, renamed, "../evil.json"));
+        assertThrows(IllegalArgumentException.class, () -> ModStudioFrame.renameAssetFile(ws, renamed, "sub/evil.json"));
+
+        // 3. Item tab color highlighting matches item class & populated fields
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            ModStudioFrame studio = ModStudioFrame.getOrCreatePanel();
+            studio.loadItemForTest(blade);
+            assertEquals(java.awt.Color.decode("#98C97A"), studio.getItemTabForeground(studio.getCombatTabForTest()),
+                    "Combat tab should be highlighted for WEAPON_HUNTING preset");
+            assertEquals(java.awt.Color.decode("#7A7064"), studio.getItemTabForeground(studio.getWearableTabForTest()),
+                    "Wearable tab should be dimmed for plain WEAPON_HUNTING preset");
+
+            ItemDocument food = ItemPresets.create(ItemPresets.PresetType.FOOD_DISH, "testberry", "uxmod");
+            studio.loadItemForTest(food);
+            assertEquals(java.awt.Color.decode("#98C97A"), studio.getItemTabForeground(studio.getSurvivalTabForTest()),
+                    "Survival tab should be highlighted for FOOD_DISH preset");
+
+            ItemDocument coat = ItemPresets.create(ItemPresets.PresetType.WEARABLE, "testcoat", "uxmod");
+            studio.loadItemForTest(coat);
+            assertEquals(java.awt.Color.decode("#98C97A"), studio.getItemTabForeground(studio.getWearableTabForTest()),
+                    "Wearable tab should be highlighted for WEARABLE preset");
+        });
+    }
+
+    @Test
+    void traitAndClassAutocompleteCatalogProvidesVanillaAndCustomEntries(@TempDir Path tempDir) throws Exception {
+        ModWorkspace ws = ModWorkspace.createNew(tempDir.resolve("traitmod"), "traitmod", "Trait Mod", "1.0.0", "desc", List.of("Tester"), "1.22.0");
+
+        CharacterClassTraitDocument traitsDoc = CharacterClassTraitDocument.createDefaultTraits();
+        traitsDoc.addTraitEntry("DwarfsPower", "mixed");
+        traitsDoc.setAttributes(java.util.Map.of("customAnvilSpeed", 0.25));
+
+        Path csSrcDir = ws.getRootDir().resolve("src");
+        java.nio.file.Files.createDirectories(csSrcDir);
+        java.nio.file.Files.writeString(
+                csSrcDir.resolve("TestModSystem.cs"),
+                """
+                public class TestModSystem {
+                    private const string HeightAttr = "playerHeightScale";
+                    public void Test(dynamic player) {
+                        float h = player.Stats.GetBlended(HeightAttr);
+                        float m = player.Stats.GetBlended("customMana");
+                        player.WatchedAttributes.RegisterModifiedListener("characterclass", () => {});
+                    }
+                }
+                """
+        );
+
+        List<SuggestionAutoComplete.Suggestion> attrSuggestions = TraitClassCatalog.getTraitAttributeKeySuggestions(ws, traitsDoc);
+        assertTrue(attrSuggestions.stream().anyMatch(s -> s.value().equals("meleeWeaponsDamage")));
+        assertTrue(attrSuggestions.stream().anyMatch(s -> s.value().equals("hungerrate")));
+        assertTrue(attrSuggestions.stream().anyMatch(s -> s.value().equals("miningSpeedMul")));
+        assertTrue(attrSuggestions.stream().anyMatch(s -> s.value().equals("customAnvilSpeed") && s.isModEntry()));
+        assertTrue(attrSuggestions.stream().anyMatch(s -> s.value().equals("playerHeightScale") && s.isModEntry() && "C# · mod".equals(s.tag())),
+                "C# const HeightAttr='playerHeightScale' should appear in trait attribute suggestions");
+        assertTrue(attrSuggestions.stream().anyMatch(s -> s.value().equals("customMana") && s.isModEntry() && "C# · mod".equals(s.tag())),
+                "C# Stats.GetBlended('customMana') should appear in trait attribute suggestions");
+        assertFalse(attrSuggestions.stream().anyMatch(s -> s.value().equals("characterclass")),
+                "Engine key 'characterclass' should be excluded from trait attribute suggestions");
+
+        List<SuggestionAutoComplete.Suggestion> traitSuggestions = TraitClassCatalog.getTraitCodeSuggestions(ws, traitsDoc);
+        assertTrue(traitSuggestions.stream().anyMatch(s -> s.value().equals("DwarfsPower") && s.isModEntry()));
+        assertTrue(traitSuggestions.stream().anyMatch(s -> s.value().equals("focused")));
+        assertTrue(traitSuggestions.stream().anyMatch(s -> s.value().equals("hardy")));
+
+        CharacterClassTraitDocument classesDoc = CharacterClassTraitDocument.createDefaultCharacterClasses();
+        classesDoc.addClassEntry("smithmaster");
+        List<SuggestionAutoComplete.Suggestion> classSuggestions = TraitClassCatalog.getCharacterClassSuggestions(ws, classesDoc);
+        assertTrue(classSuggestions.stream().anyMatch(s -> s.value().equals("smithmaster") && s.isModEntry()));
+        assertTrue(classSuggestions.stream().anyMatch(s -> s.value().equals("hunter")));
+        assertTrue(classSuggestions.stream().anyMatch(s -> s.value().equals("blackguard")));
+
+        // Verify SuggestionAutoComplete.filter matches code and RU/EN descriptions
+        List<SuggestionAutoComplete.Suggestion> ruHits = SuggestionAutoComplete.filter(attrSuggestions, "голод");
+        assertTrue(ruHits.stream().anyMatch(s -> s.value().equals("hungerrate")));
+        List<SuggestionAutoComplete.Suggestion> enHits = SuggestionAutoComplete.filter(classSuggestions, "blackguard");
+        assertEquals("blackguard", enHits.get(0).value());
+    }
+
+    @Test
+    void globalLangRoutesCharacterClassTraitAndCharAttributeToGameDomain(@TempDir Path tempDir) throws Exception {
+        ModWorkspace ws = ModWorkspace.createNew(tempDir.resolve("dwarfmod"), "dwarfmod", "Dwarf Mod", "1.0.0", "desc", List.of("Tester"), "1.22.0");
+
+        Path cfgDir = ws.getAssetsDomainDir().resolve("config");
+        java.nio.file.Files.createDirectories(cfgDir);
+        java.nio.file.Files.writeString(
+                cfgDir.resolve("characterclasses.json"),
+                "[{\"enabled\":true,\"code\":\"Dwarf\",\"traits\":[\"DwarfsPower\"],\"gear\":[]}]"
+        );
+        java.nio.file.Files.writeString(
+                cfgDir.resolve("traits.json"),
+                "[{\"code\":\"DwarfsPower\",\"type\":\"mixed\",\"attributes\":{\"miningSpeedMul\":0.15,\"playerHeightScale\":-0.25}},{\"code\":\"stonecraft\",\"type\":\"positive\",\"attributes\":{}}]"
+        );
+
+        ItemDocument item = ItemPresets.create(ItemPresets.PresetType.MATERIAL_ORE, "dwarforb", "dwarfmod");
+        item.save(ws.getItemTypesDir().resolve("dwarforb.json"));
+
+        GlobalLangDocument doc = GlobalLangDocument.loadAndScan(ws);
+        // Existing non-blank translation must NOT be overwritten by syncMissingKeys(false)
+        doc.setValue("ru", "game:trait-DwarfsPower", "<font color=\"#ffd27d\">• Величие Дварфов </font>");
+        doc.syncMissingKeys(false);
+
+        assertTrue(doc.hasKey("en", "item-dwarforb"));
+        assertTrue(doc.hasKey("en", "game:characterclass-Dwarf"));
+        assertTrue(doc.hasKey("en", "game:characterdesc-Dwarf"));
+        assertTrue(doc.hasKey("en", "game:trait-DwarfsPower"));
+        assertTrue(doc.hasKey("en", "game:traitname-DwarfsPower"));
+        assertFalse(doc.hasKey("en", "game:traitdesc-DwarfsPower"));
+        assertTrue(doc.hasKey("en", "game:trait-stonecraft"));
+        assertTrue(doc.hasKey("en", "game:traitname-stonecraft"));
+        assertTrue(doc.hasKey("en", "game:traitdesc-stonecraft"));
+        assertTrue(doc.hasKey("en", "game:charattribute-miningSpeedMul-0.15"));
+        assertTrue(doc.hasKey("en", "game:charattribute-playerHeightScale--0.25"));
+        assertEquals(GlobalLangDocument.CAT_TRAIT, doc.getSourceCategory("game:traitname-DwarfsPower"));
+
+        // Verify formatTraitDisplayValue helper behavior
+        assertEquals("<font color=\"#84ff84\">• Name </font>", GlobalLangDocument.formatTraitDisplayValue("positive", "Name"));
+        assertEquals("<font color=\"#ff8484\">• Name </font>", GlobalLangDocument.formatTraitDisplayValue("negative", "Name"));
+        assertEquals("<font color=\"#ffd27d\">• Name </font>", GlobalLangDocument.formatTraitDisplayValue("mixed", "Name"));
+        assertEquals("<font color=\"#84ff84\">• Already </font>", GlobalLangDocument.formatTraitDisplayValue("negative", "<font color=\"#84ff84\">• Already </font>"));
+
+        // Verify syncMissingKeys(false) prefill behavior on trait-* keys
+        assertEquals("<font color=\"#84ff84\">• Stonecraft </font>", doc.getValue("en", "game:trait-stonecraft"));
+        assertEquals("<font color=\"#84ff84\">• Stonecraft </font>", doc.getValue("ru", "game:trait-stonecraft"));
+        assertEquals("<font color=\"#ffd27d\">• Величие Дварфов </font>", doc.getValue("ru", "game:trait-DwarfsPower"));
+
+        doc.setValue("ru", "game:characterclass-Dwarf", "Дварф");
+        doc.setValue("ru", "game:traitname-DwarfsPower", "Величие Дварфов");
+        doc.setValue("ru", "game:charattribute-playerHeightScale--0.25", "-25% роста");
+        doc.setValue("ru", "item-dwarforb", "Сфера дварфов");
+        doc.save(ws);
+
+        // Game-domain keys must be written WITHOUT prefix into assets/game/lang/*.json
+        Path gameRu = ws.getRootDir().resolve("assets").resolve("game").resolve("lang").resolve("ru.json");
+        assertTrue(java.nio.file.Files.isRegularFile(gameRu));
+        var gameRuObj = VsJson.readObject(gameRu);
+        assertEquals("Дварф", VsJson.getString(gameRuObj, "characterclass-Dwarf", ""));
+        assertEquals("Величие Дварфов", VsJson.getString(gameRuObj, "traitname-DwarfsPower", ""));
+        assertEquals("-25% роста", VsJson.getString(gameRuObj, "charattribute-playerHeightScale--0.25", ""));
+        assertFalse(gameRuObj.has("item-dwarforb"));
+        assertFalse(gameRuObj.has("traitdesc-DwarfsPower"));
+
+        // Mod-domain keys stay in assets/<modid>/lang/*.json
+        var modRuObj = VsJson.readObject(ws.getLangFile("ru"));
+        assertEquals("Сфера дварфов", VsJson.getString(modRuObj, "item-dwarforb", ""));
+        assertFalse(modRuObj.has("characterclass-Dwarf"));
+        assertFalse(modRuObj.has("game:characterclass-Dwarf"));
+
+        // Reload restores game: prefix, category, and values losslessly
+        GlobalLangDocument reloaded = GlobalLangDocument.loadAndScan(ws);
+        assertEquals("Дварф", reloaded.getValue("ru", "game:characterclass-Dwarf"));
+        assertEquals("Величие Дварфов", reloaded.getValue("ru", "game:traitname-DwarfsPower"));
+        assertEquals(GlobalLangDocument.CAT_TRAIT, reloaded.getSourceCategory("game:traitname-DwarfsPower"));
+        assertEquals("-25% роста", reloaded.getValue("ru", "game:charattribute-playerHeightScale--0.25"));
+        assertEquals("Сфера дварфов", reloaded.getValue("ru", "item-dwarforb"));
     }
 }
