@@ -50,10 +50,13 @@ public class GridRecipeTab extends JPanel {
         setLayout(new BorderLayout(8, 8));
         setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
 
-        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        top.add(new JLabel(I18n.pick("Файл рецепта:", "Recipe File:")));
-        top.add(fileNameField);
-        top.add(new JLabel(".json"));
+        JPanel top = new JPanel();
+        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+
+        JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        row1.add(new JLabel(I18n.pick("Файл рецепта:", "Recipe File:")));
+        row1.add(fileNameField);
+        row1.add(new JLabel(".json"));
         variantSelector.setVisible(false);
         variantSelector.addActionListener(e -> {
             if (!loading) {
@@ -65,15 +68,23 @@ public class GridRecipeTab extends JPanel {
                 }
             }
         });
-        top.add(variantSelector);
-        top.add(shapelessCheck);
+        row1.add(variantSelector);
 
+        JButton newRecipeBtn = new JButton(I18n.pick("+ Новый рецепт", "+ New Recipe"));
+        JButton saveRecipeBtn = new JButton(I18n.pick("Сохранить рецепт", "Save Recipe"));
+        VsTheme.styleAccentButton(saveRecipeBtn);
+        row1.add(newRecipeBtn);
+        row1.add(saveRecipeBtn);
+
+        JPanel row2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        row2.add(shapelessCheck);
         JButton useItemOutBtn = new JButton(I18n.pick("Текущий предмет на выход", "Use Active Item as Output"));
         JButton clearGridBtn = new JButton(I18n.pick("Очистить сетку", "Clear Grid"));
-        JButton saveRecipeBtn = new JButton(I18n.pick("Сохранить рецепт", "Save Recipe"));
-        top.add(useItemOutBtn);
-        top.add(clearGridBtn);
-        top.add(saveRecipeBtn);
+        row2.add(useItemOutBtn);
+        row2.add(clearGridBtn);
+
+        top.add(row1);
+        top.add(row2);
         add(top, BorderLayout.NORTH);
 
         // 3x3 Crafting Grid
@@ -149,6 +160,7 @@ public class GridRecipeTab extends JPanel {
             rebuildPreview();
         });
 
+        newRecipeBtn.addActionListener(e -> createNewRecipe());
         saveRecipeBtn.addActionListener(e -> saveCurrentRecipe());
         rebuildPreview();
     }
@@ -228,6 +240,42 @@ public class GridRecipeTab extends JPanel {
         return outputCodeField.getText();
     }
 
+    public String getFileNameText() {
+        return fileNameField.getText();
+    }
+
+    public boolean isVariantSelectorVisible() {
+        return variantSelector.isVisible();
+    }
+
+    public void createNewRecipe() {
+        recipeVariants = new java.util.ArrayList<>(java.util.List.of(new GridRecipeDocument()));
+        activeVariantIndex = 0;
+        currentRecipe = recipeVariants.get(0);
+
+        loading = true;
+        try {
+            variantSelector.removeAllItems();
+            variantSelector.setVisible(false);
+            fileNameField.setText("new_recipe");
+            shapelessCheck.setSelected(false);
+            outputTypeCombo.setSelectedItem("item");
+            outputCodeField.setText("");
+            outputQtySpinner.setValue(1);
+            for (int r = 0; r < 3; r++) {
+                for (int c = 0; c < 3; c++) {
+                    cells[r][c].setText("");
+                }
+            }
+        } finally {
+            loading = false;
+        }
+
+        rebuildPreview();
+        fileNameField.requestFocusInWindow();
+        fileNameField.selectAll();
+    }
+
     private void rebuildPreview() {
         if (loading) return;
         String[][] grid = new String[3][3];
@@ -247,7 +295,7 @@ public class GridRecipeTab extends JPanel {
         previewArea.setCaretPosition(0);
     }
 
-    private void saveCurrentRecipe() {
+    public void saveCurrentRecipe() {
         ModWorkspace ws = workspaceSupplier.get();
         if (ws == null) {
             JOptionPane.showMessageDialog(this, I18n.pick("Сначала откройте или создайте мод.", "Open or create a mod workspace first."));

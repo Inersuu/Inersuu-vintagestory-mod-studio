@@ -1347,4 +1347,55 @@ class ModStudioCoreTest {
         assertEquals("-25% роста", reloaded.getValue("ru", "game:charattribute-playerHeightScale--0.25"));
         assertEquals("Сфера дварфов", reloaded.getValue("ru", "item-dwarforb"));
     }
+
+    @Test
+    void gridRecipeTabCreateNewResetsLoadedMultiVariantRecipe(@TempDir Path tempDir) throws Exception {
+        ModWorkspace ws = ModWorkspace.createNew(tempDir.resolve("recipe_reset_mod"), "recipereset", "RecipeReset", "1.0.0", "desc", List.of("Tester"), "1.22.0");
+        Path recipeFile = ws.getGridRecipesDir().resolve("multi.json");
+        java.nio.file.Files.writeString(recipeFile, """
+                [
+                  {
+                    "ingredientPattern": "AB",
+                    "ingredients": {
+                      "A": { "type": "item", "code": "game:stick" },
+                      "B": { "type": "item", "code": "game:flint" }
+                    },
+                    "width": 2,
+                    "height": 1,
+                    "output": { "type": "item", "code": "recipereset:first", "quantity": 2 }
+                  },
+                  {
+                    "ingredientPattern": "AA",
+                    "ingredients": {
+                      "A": { "type": "item", "code": "game:firewood" }
+                    },
+                    "width": 2,
+                    "height": 1,
+                    "output": { "type": "item", "code": "recipereset:second", "quantity": 4 }
+                  }
+                ]
+                """);
+
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            at.vintagestory.modelcreator.modstudio.gui.GridRecipeTab tab =
+                    new at.vintagestory.modelcreator.modstudio.gui.GridRecipeTab(() -> ws, () -> null, () -> {});
+            tab.loadRecipeFile(recipeFile);
+
+            assertEquals("multi", tab.getFileNameText());
+            assertTrue(tab.isVariantSelectorVisible());
+            assertEquals("recipereset:first", tab.getOutputCodeText());
+            assertEquals("game:stick", tab.getCellText(0, 0));
+
+            tab.createNewRecipe();
+
+            assertEquals("new_recipe", tab.getFileNameText());
+            assertFalse(tab.isVariantSelectorVisible());
+            assertEquals("", tab.getOutputCodeText());
+            for (int r = 0; r < 3; r++) {
+                for (int c = 0; c < 3; c++) {
+                    assertEquals("", tab.getCellText(r, c));
+                }
+            }
+        });
+    }
 }

@@ -845,7 +845,10 @@ public class ModStudioFrame extends JPanel {
             blockEditorTab.createNewFromPreset();
         });
         JMenuItem miNewRecipe = new JMenuItem(I18n.pick("+ Рецепт (Grid 3×3)", "+ Recipe (Grid 3×3)"));
-        miNewRecipe.addActionListener(e -> selectTabComponent(recipeTab));
+        miNewRecipe.addActionListener(e -> {
+            selectTabComponent(recipeTab);
+            recipeTab.createNewRecipe();
+        });
         JMenuItem miNewTexture = new JMenuItem(I18n.pick("+ Текстура (PNG)", "+ Texture (PNG)"));
         miNewTexture.addActionListener(e -> selectTabComponent(textureStudioTab));
         createMenu.add(miNewItem);
@@ -857,7 +860,14 @@ public class ModStudioFrame extends JPanel {
         // 3. Direct primary Save Item button
         JButton saveItemBtn = new JButton(I18n.pick("Сохранить", "Save"));
         saveItemBtn.setToolTipText(I18n.t("btn.saveItem"));
-        saveItemBtn.addActionListener(e -> onSaveItem());
+        saveItemBtn.addActionListener(e -> {
+            if (activeSectionIndex >= 0 && activeSectionIndex < sectionPanes.size()
+                    && sectionPanes.get(activeSectionIndex).getSelectedComponent() == recipeTab) {
+                recipeTab.saveCurrentRecipe();
+            } else {
+                onSaveItem();
+            }
+        });
 
         // 4. Vanilla Assets Browser
         vanillaBtn = new JButton(I18n.t("btn.vanilla"));
