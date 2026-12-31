@@ -1398,4 +1398,35 @@ class ModStudioCoreTest {
             }
         });
     }
+
+    @Test
+    void modExporterPackagesCompiledDllAndExcludesRawSrc(@TempDir Path tempDir) throws Exception {
+        ModWorkspace ws = ModWorkspace.createNew(tempDir.resolve("codemod"), "codemod", "CodeMod", "1.0.0", "desc", List.of("Tester"), "1.22.0");
+        Path srcDir = ws.getRootDir().resolve("src");
+        Path outDir = srcDir.resolve("bin").resolve("Release").resolve("mods").resolve("mod");
+        java.nio.file.Files.createDirectories(outDir);
+        java.nio.file.Files.writeString(srcDir.resolve("Mod.cs"), "public class Mod {}");
+        java.nio.file.Files.write(outDir.resolve("MyMod.dll"), new byte[]{1, 2, 3, 4});
+        java.nio.file.Files.write(outDir.resolve("0Harmony.dll"), new byte[]{9, 9});
+        java.nio.file.Files.write(outDir.resolve("VintagestoryAPI.dll"), new byte[]{9, 9});
+
+        at.vintagestory.modelcreator.modstudio.project.ModExporter exporter =
+                new at.vintagestory.modelcreator.modstudio.project.ModExporter();
+
+        Path deployed = exporter.deployToModsFolder(ws, tempDir.resolve("Mods"));
+        assertTrue(java.nio.file.Files.isRegularFile(deployed.resolve("MyMod.dll")));
+        assertFalse(java.nio.file.Files.exists(deployed.resolve("src")));
+        assertFalse(java.nio.file.Files.exists(deployed.resolve("0Harmony.dll")));
+        assertFalse(java.nio.file.Files.exists(deployed.resolve("VintagestoryAPI.dll")));
+
+        Path zipPath = tempDir.resolve("codemod.zip");
+        exporter.exportZip(ws, zipPath);
+        try (var zf = new java.util.zip.ZipFile(zipPath.toFile())) {
+            assertTrue(zf.getEntry("MyMod.dll") != null);
+            assertTrue(zf.getEntry("modinfo.json") != null);
+            assertTrue(zf.getEntry("src/Mod.cs") == null);
+            assertTrue(zf.getEntry("0Harmony.dll") == null);
+            assertTrue(zf.getEntry("VintagestoryAPI.dll") == null);
+        }
+    }
 }
