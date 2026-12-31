@@ -160,9 +160,7 @@ public class GridRecipeDocument {
                 }
                 if (s.isTool()) {
                     o.addProperty("isTool", true);
-                    if (s.toolDurabilityCost() > 1) {
-                        o.addProperty("toolDurabilityCost", s.toolDurabilityCost());
-                    }
+                    o.addProperty("toolDurabilityCost", Math.max(1, s.toolDurabilityCost()));
                 }
                 ing.add(e.getKey().trim(), o);
             }
@@ -250,6 +248,80 @@ public class GridRecipeDocument {
         setHeight(maxR - minR + 1);
         setIngredientPattern(pattern.toString());
         setIngredients(ingredients);
+    }
+
+    public void applyGridSpecs(String[][] cells3x3, boolean[][] isTool3x3, int[][] toolCost3x3, int[][] qty3x3) {
+        int minR = 3, maxR = -1, minC = 3, maxC = -1;
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                String val = cells3x3[r][c];
+                if (val != null && !val.isBlank()) {
+                    minR = Math.min(minR, r);
+                    maxR = Math.max(maxR, r);
+                    minC = Math.min(minC, c);
+                    maxC = Math.max(maxC, c);
+                }
+            }
+        }
+        if (maxR < 0) {
+            setWidth(1);
+            setHeight(1);
+            setIngredientPattern("_");
+            setIngredients(Map.of());
+            return;
+        }
+
+        Map<String, String> keyToSymbol = new LinkedHashMap<>();
+        Map<String, IngredientSpec> ingredients = new LinkedHashMap<>();
+        char nextSym = 'A';
+
+        StringBuilder pattern = new StringBuilder();
+        for (int r = minR; r <= maxR; r++) {
+            if (r > minR) pattern.append(',');
+            for (int c = minC; c <= maxC; c++) {
+                String raw = cells3x3[r][c];
+                if (raw == null || raw.isBlank()) {
+                    pattern.append('_');
+                } else {
+                    String trimmed = raw.trim();
+                    boolean isTool = isTool3x3 != null && isTool3x3[r][c];
+                    int toolCost = isTool && toolCost3x3 != null ? Math.max(1, toolCost3x3[r][c]) : 1;
+                    int qty = !isTool && qty3x3 != null ? Math.max(1, qty3x3[r][c]) : 1;
+                    String cacheKey = trimmed + "|" + isTool + "|" + toolCost + "|" + qty;
+
+                    String sym = keyToSymbol.get(cacheKey);
+                    if (sym == null) {
+                        sym = String.valueOf(nextSym++);
+                        keyToSymbol.put(cacheKey, sym);
+                        String type = trimmed.startsWith("block:") ? "block" : "item";
+                        String cleanCode = trimmed.startsWith("block:") ? trimmed.substring(6)
+                                : (trimmed.startsWith("item:") ? trimmed.substring(5) : trimmed);
+                        ingredients.put(sym, new IngredientSpec(type, cleanCode, qty, isTool, toolCost));
+                    }
+                    pattern.append(sym);
+                }
+            }
+        }
+        setWidth(maxC - minC + 1);
+        setHeight(maxR - minR + 1);
+        setIngredientPattern(pattern.toString());
+        setIngredients(ingredients);
+    }
+
+    public IngredientSpec[][] extractGridSpecs3x3() {
+        IngredientSpec[][] grid = new IngredientSpec[3][3];
+        Map<String, IngredientSpec> ingredients = getIngredients();
+        String[] rows = getIngredientPattern().split(",");
+        for (int r = 0; r < Math.min(3, rows.length); r++) {
+            String row = rows[r].trim();
+            for (int c = 0; c < Math.min(3, row.length()); c++) {
+                String ch = String.valueOf(row.charAt(c));
+                if (!"_".equals(ch) && !" ".equals(ch)) {
+                    grid[r][c] = ingredients.get(ch);
+                }
+            }
+        }
+        return grid;
     }
 
     public String[][] extractGrid3x3() {

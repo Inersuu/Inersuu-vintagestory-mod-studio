@@ -8,8 +8,9 @@ import at.vintagestory.modelcreator.modstudio.recipes.GridRecipeDocument;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.nio.file.Path;
-import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -26,6 +27,17 @@ public class GridRecipeTab extends JPanel {
     private final JTextField fileNameField = new JTextField("custom_recipe", 18);
     private final JComboBox<String> variantSelector = new JComboBox<>();
     private final JTextField[][] cells = new JTextField[3][3];
+    private final boolean[][] cellIsTool = new boolean[3][3];
+    private final int[][] cellToolCost = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}};
+    private final int[][] cellQty = {{1, 1, 1}, {1, 1, 1}, {1, 1, 1}};
+    private int selectedRow = 0;
+    private int selectedCol = 0;
+
+    private final JLabel selectedCellLabel = new JLabel();
+    private final JCheckBox cellIsToolCheck = new JCheckBox(I18n.pick("Инструмент (isTool)", "Tool (isTool)"));
+    private final JSpinner cellToolCostSpinner = new JSpinner(new SpinnerNumberModel(1, 1, 100, 1));
+    private final JSpinner cellQtySpinner = new JSpinner(new SpinnerNumberModel(1, 1, 64, 1));
+
     private final JCheckBox shapelessCheck = new JCheckBox("shapeless");
     private final JComboBox<String> outputTypeCombo = new JComboBox<>(new String[]{"item", "block"});
     private final JTextField outputCodeField = new JTextField(20);
@@ -96,10 +108,28 @@ public class GridRecipeTab extends JPanel {
         JPanel gridPanel = new JPanel(new GridLayout(3, 3, 6, 6));
         for (int r = 0; r < 3; r++) {
             for (int c = 0; c < 3; c++) {
+                final int row = r;
+                final int col = c;
                 JTextField tf = new JTextField(14);
                 tf.setToolTipText(I18n.pick("Начните ввод для автопоиска (ваниль + моды); префикс block: для блока", "Type to search vanilla & mod items/blocks; block: prefix for blocks"));
-                tf.getDocument().addDocumentListener(SimpleDocListener.of(this::rebuildPreview));
+                tf.getDocument().addDocumentListener(SimpleDocListener.of(() -> {
+                    if (row == selectedRow && col == selectedCol) {
+                        syncCellOptionsUi();
+                    }
+                    rebuildPreview();
+                }));
+                tf.addFocusListener(new FocusAdapter() {
+                    @Override
+                    public void focusGained(FocusEvent e) {
+                        selectedRow = row;
+                        selectedCol = col;
+                        syncCellOptionsUi();
+                    }
+                });
                 AssetAutoComplete.attach(tf, true, entry -> {
+                    selectedRow = row;
+                    selectedCol = col;
+                    syncCellOptionsUi();
                     rebuildPreview();
                     if (onExternalAssetPicked != null) onExternalAssetPicked.accept(entry);
                 });
@@ -115,6 +145,15 @@ public class GridRecipeTab extends JPanel {
             if (onExternalAssetPicked != null) onExternalAssetPicked.accept(entry);
         });
 
+        JPanel cellOptionsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        cellOptionsRow.setBorder(BorderFactory.createTitledBorder(I18n.pick("Параметры выбранной ячейки", "Selected Cell Options")));
+        cellOptionsRow.add(selectedCellLabel);
+        cellOptionsRow.add(cellIsToolCheck);
+        cellOptionsRow.add(new JLabel(I18n.pick("Трата прочности:", "Durability Cost:")));
+        cellOptionsRow.add(cellToolCostSpinner);
+        cellOptionsRow.add(new JLabel(I18n.pick("Кол-во:", "Qty:")));
+        cellOptionsRow.add(cellQtySpinner);
+
         JPanel outputRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         outputRow.setBorder(BorderFactory.createTitledBorder(I18n.pick("Результат крафта (output)", "Output")));
         outputRow.add(new JLabel("Type:"));
@@ -123,7 +162,29 @@ public class GridRecipeTab extends JPanel {
         outputRow.add(outputCodeField);
         outputRow.add(new JLabel("Qty:"));
         outputRow.add(outputQtySpinner);
-        gridWrapper.add(outputRow, BorderLayout.SOUTH);
+
+        JPanel southPanel = new JPanel();
+        southPanel.setLayout(new BoxLayout(southPanel, BoxLayout.Y_AXIS));
+        southPanel.add(cellOptionsRow);
+        southPanel.add(outputRow);
+        gridWrapper.add(southPanel, BorderLayout.SOUTH);
+
+        cellIsToolCheck.addActionListener(e -> {
+            if (loading) return;
+            cellIsTool[selectedRow][selectedCol] = cellIsToolCheck.isSelected();
+            syncCellOptionsUi();
+            rebuildPreview();
+        });
+        cellToolCostSpinner.addChangeListener(e -> {
+            if (loading) return;
+            cellToolCost[selectedRow][selectedCol] = ((Number) cellToolCostSpinner.getValue()).intValue();
+            rebuildPreview();
+        });
+        cellQtySpinner.addChangeListener(e -> {
+            if (loading) return;
+            cellQty[selectedRow][selectedCol] = ((Number) cellQtySpinner.getValue()).intValue();
+            rebuildPreview();
+        });
 
         previewArea.setEditable(false);
         previewArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
@@ -152,16 +213,24 @@ public class GridRecipeTab extends JPanel {
         });
 
         clearGridBtn.addActionListener(e -> {
-            for (int r = 0; r < 3; r++) {
-                for (int c = 0; c < 3; c++) {
-                    cells[r][c].setText("");
+            loading = true;
+            try {
+                resetCellStates();
+                for (int r = 0; r < 3; r++) {
+                    for (int c = 0; c < 3; c++) {
+                        cells[r][c].setText("");
+                    }
                 }
+                syncCellOptionsUi();
+            } finally {
+                loading = false;
             }
             rebuildPreview();
         });
 
         newRecipeBtn.addActionListener(e -> createNewRecipe());
         saveRecipeBtn.addActionListener(e -> saveCurrentRecipe());
+        syncCellOptionsUi();
         rebuildPreview();
     }
 
@@ -220,16 +289,72 @@ public class GridRecipeTab extends JPanel {
             outputQtySpinner.setValue(currentRecipe.getOutputQuantity());
 
             String[][] grid = currentRecipe.extractGrid3x3();
+            GridRecipeDocument.IngredientSpec[][] specs = currentRecipe.extractGridSpecs3x3();
+            resetCellStates();
             for (int r = 0; r < 3; r++) {
                 for (int c = 0; c < 3; c++) {
                     cells[r][c].setText(grid[r][c] != null ? grid[r][c] : "");
+                    GridRecipeDocument.IngredientSpec spec = specs[r][c];
+                    if (spec != null) {
+                        cellIsTool[r][c] = spec.isTool();
+                        cellToolCost[r][c] = Math.max(1, spec.toolDurabilityCost());
+                        cellQty[r][c] = Math.max(1, spec.quantity());
+                    }
                 }
             }
+            syncCellOptionsUi();
             previewArea.setText(currentRecipe.toPrettyJson());
             previewArea.setCaretPosition(0);
         } finally {
             loading = false;
         }
+    }
+
+    private void resetCellStates() {
+        for (int r = 0; r < 3; r++) {
+            for (int c = 0; c < 3; c++) {
+                cellIsTool[r][c] = false;
+                cellToolCost[r][c] = 1;
+                cellQty[r][c] = 1;
+            }
+        }
+    }
+
+    private void syncCellOptionsUi() {
+        boolean prevLoading = loading;
+        loading = true;
+        try {
+            String text = cells[selectedRow][selectedCol].getText().trim();
+            String labelText = I18n.pick("Ячейка [", "Cell [") + (selectedRow + 1) + "," + (selectedCol + 1) + "]: "
+                    + (text.isEmpty() ? "—" : text);
+            selectedCellLabel.setText(labelText);
+
+            boolean isTool = cellIsTool[selectedRow][selectedCol];
+            cellIsToolCheck.setSelected(isTool);
+            cellToolCostSpinner.setValue(Math.max(1, cellToolCost[selectedRow][selectedCol]));
+            cellQtySpinner.setValue(Math.max(1, cellQty[selectedRow][selectedCol]));
+            cellToolCostSpinner.setEnabled(isTool);
+            cellQtySpinner.setEnabled(!isTool);
+        } finally {
+            loading = prevLoading;
+        }
+    }
+
+    public void setCellTool(int r, int c, boolean isTool, int durabilityCost) {
+        selectedRow = r;
+        selectedCol = c;
+        cellIsTool[r][c] = isTool;
+        cellToolCost[r][c] = Math.max(1, durabilityCost);
+        syncCellOptionsUi();
+        rebuildPreview();
+    }
+
+    public boolean isCellTool(int r, int c) {
+        return cellIsTool[r][c];
+    }
+
+    public int getCellToolCost(int r, int c) {
+        return cellToolCost[r][c];
     }
 
     public String getCellText(int r, int c) {
@@ -262,11 +387,15 @@ public class GridRecipeTab extends JPanel {
             outputTypeCombo.setSelectedItem("item");
             outputCodeField.setText("");
             outputQtySpinner.setValue(1);
+            resetCellStates();
+            selectedRow = 0;
+            selectedCol = 0;
             for (int r = 0; r < 3; r++) {
                 for (int c = 0; c < 3; c++) {
                     cells[r][c].setText("");
                 }
             }
+            syncCellOptionsUi();
         } finally {
             loading = false;
         }
@@ -285,7 +414,7 @@ public class GridRecipeTab extends JPanel {
             }
         }
         currentRecipe.setShapeless(shapelessCheck.isSelected());
-        currentRecipe.applyGrid(grid, Map.of());
+        currentRecipe.applyGridSpecs(grid, cellIsTool, cellToolCost, cellQty);
         currentRecipe.setOutput(
                 String.valueOf(outputTypeCombo.getSelectedItem()),
                 outputCodeField.getText(),

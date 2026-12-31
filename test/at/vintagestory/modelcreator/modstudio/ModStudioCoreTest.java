@@ -1429,4 +1429,49 @@ class ModStudioCoreTest {
             assertTrue(zf.getEntry("VintagestoryAPI.dll") == null);
         }
     }
+
+    @Test
+    void gridRecipeTabPreservesToolAndDurabilityCost(@TempDir Path tempDir) throws Exception {
+        ModWorkspace ws = ModWorkspace.createNew(tempDir.resolve("tool_mod"), "toolmod", "ToolMod", "1.0.0", "desc", List.of("Tester"), "1.22.0");
+        Path recipeFile = ws.getGridRecipesDir().resolve("stick.json");
+
+        GridRecipeDocument doc = new GridRecipeDocument();
+        String[][] grid = {
+                {"game:axe-*", "game:firewood", ""},
+                {"", "", ""},
+                {"", "", ""}
+        };
+        boolean[][] isTool = {
+                {true, false, false},
+                {false, false, false},
+                {false, false, false}
+        };
+        int[][] cost = {
+                {3, 1, 1},
+                {1, 1, 1},
+                {1, 1, 1}
+        };
+        int[][] qty = {
+                {1, 1, 1},
+                {1, 1, 1},
+                {1, 1, 1}
+        };
+        doc.applyGridSpecs(grid, isTool, cost, qty);
+        doc.setShapeless(true);
+        doc.setOutput("item", "game:stick", 4);
+        doc.save(recipeFile);
+
+        String savedJson = java.nio.file.Files.readString(recipeFile);
+        assertTrue(savedJson.contains("\"isTool\": true"));
+        assertTrue(savedJson.contains("\"toolDurabilityCost\": 3"));
+
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            at.vintagestory.modelcreator.modstudio.gui.GridRecipeTab tab =
+                    new at.vintagestory.modelcreator.modstudio.gui.GridRecipeTab(() -> ws, () -> null, () -> {});
+            tab.loadRecipeFile(recipeFile);
+            assertTrue(tab.isCellTool(0, 0));
+            assertEquals(3, tab.getCellToolCost(0, 0));
+            assertFalse(tab.isCellTool(0, 1));
+        });
+    }
 }
